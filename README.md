@@ -116,6 +116,12 @@ Sin `DATABASE_URL`, la aplicación usa SQLite local, como antes.
 - Con modelos locales pequeños, baje `TAM_FRAGMENTO` en `ia.py` (por ejemplo, a 8000).
 - Revise con frecuencia los "Sin clasificar": le dicen qué términos le faltan al tesauro.
 
+## Funciones para el público
+
+- **Informe del cantón (PDF):** en *Perfil del cantón*, el botón *Preparar informe PDF* genera un informe con el diseño de Cívica.
+- **Pregúntele a las actas:** preguntas en lenguaje natural; la IA responde citando los acuerdos. Cada visitante puede hacer hasta 15 preguntas por visita. Para cambiar el límite, agregue `LIMITE_PREGUNTAS` en los Secrets.
+- **Datos abiertos:** descargas en CSV, Excel y JSON, diccionario de datos, licencia y forma de citar. La licencia se cambia con `LICENCIA_DATOS` en los Secrets (por defecto, CC BY 4.0).
+
 ## Diseño
 
 La aplicación usa la identidad de Cívica: los colores Azul Fresco, Verde Sostenible, Amarillo Colaborativo, Naranja Creativa y Blanco Aire, y la tipografía Figtree. Los colores se definen al inicio de `app.py` y el tema en `.streamlit/config.toml`. El logo está en `assets/`.
@@ -124,7 +130,9 @@ La aplicación usa la identidad de Cívica: los colores Azul Fresco, Verde Soste
 
 ```
 app.py          página web (Streamlit)
-assets/         logo y marca de Cívica
+informe.py      informe del cantón en PDF
+consulta.py     «Pregúntele a las actas»
+assets/         logo, marca y tipografía Figtree (licencia OFL)
 .streamlit/     tema de colores
 extractor.py    lectura de archivos, OCR y extracción de acuerdos
 ia.py           conexión con Ollama o con la API de Claude

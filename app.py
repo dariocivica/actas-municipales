@@ -27,8 +27,10 @@ except Exception:  # sin archivo de secrets (uso local)
     pass
 
 import almacen
+import consulta
 import extractor
 import ia
+import informe
 import tesauro as tz
 from cantones import CANTONES, PROVINCIAS, norm, provincia_de
 
@@ -393,7 +395,8 @@ def bienvenida():
 
 # ------------------------------------------------------------------ Pestañas
 tabs = st.tabs([":material/space_dashboard: Resumen", ":material/map: Mapa", ":material/location_on: Perfil del cantón",
-                ":material/compare_arrows: Comparar", ":material/list_alt: Acuerdos", ":material/settings: Administrar"])
+                ":material/compare_arrows: Comparar", ":material/forum: Pregúntele a las actas",
+                ":material/list_alt: Acuerdos", ":material/dataset: Datos abiertos", ":material/settings: Administrar"])
 
 # ---------- Resumen
 with tabs[0]:
@@ -419,12 +422,14 @@ with tabs[0]:
                     st.plotly_chart(barras_temas(A), width="stretch", config={"displayModeBar": False}, key="grafico_2")
             with c2:
                 with st.container(border=True):
-                    st.markdown("#### Últimos acuerdos")
-                    items = "".join(
-                        f'<div class="item"><div class="t">{esc(r.titulo)}</div>'
-                        f'<div class="m">{pill(r.tema, color_tema(r.tema))}{esc(r.canton)} · {esc(r.fecha or "s. f.")}</div></div>'
-                        for r in A.sort_values("fecha", ascending=False).head(6).itertuples())
-                    st.markdown(f'<div class="feed">{items}</div>', unsafe_allow_html=True)
+                    st.markdown("#### Cantones con más acuerdos")
+                    cc = A.canton.value_counts().head(10).sort_values().reset_index()
+                    cc.columns = ["canton", "acuerdos"]
+                    fig = px.bar(cc, x="acuerdos", y="canton", orientation="h", text="acuerdos",
+                                 color_discrete_sequence=[VERDE])
+                    fig.update_traces(textposition="outside", cliponaxis=False, marker_cornerradius=6)
+                    fig.update_layout(height=max(300, 38 * len(cc) + 40), xaxis_visible=False, yaxis_title=None)
+                    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key="grafico_cantones")
             with st.container(border=True):
                 st.markdown("#### Acuerdos por mes")
                 st.plotly_chart(linea_tiempo(A), width="stretch", config={"displayModeBar": False}, key="grafico_3")
@@ -475,6 +480,22 @@ with tabs[2]:
             ("🕒", ultima, "última sesión cargada", AMARILLO),
             ("✅", f"{round(100 * P.firme.mean()) if len(P) else 0}%", "en firme", NARANJA),
         ])
+        if not P.empty:
+            clave_inf = f"pdf_{elegido}_{anio}"
+            ci1, ci2 = st.columns([3, 1])
+            ci1.caption("Descargue un informe en PDF con el diseño de Cívica: indicadores, temas, comparación con el "
+                        "resto del país, evolución y la lista de acuerdos. Si generó el resumen con IA (más abajo), "
+                        "también se incluye.")
+            if ci2.button("Preparar informe PDF", key=f"btn_{clave_inf}", width="stretch", icon=":material/picture_as_pdf:"):
+                with st.spinner("Armando el informe…"):
+                    st.session_state[clave_inf] = informe.generar(
+                        elegido, provincia_de(elegido), P, resto,
+                        f"Año {anio}" if anio != "Todos" else "Todos los años cargados",
+                        COLOR_TEMA, st.session_state.get(f"ia_perfil_{elegido}_{anio}"))
+            if st.session_state.get(clave_inf):
+                ci2.download_button("Descargar PDF", st.session_state[clave_inf],
+                                    f"Informe acuerdos {elegido}.pdf", "application/pdf", type="primary",
+                                    width="stretch", icon=":material/download:", key=f"dl_{clave_inf}")
         if not P.empty:
             c1, c2 = st.columns(2, gap="large")
             with c1:
@@ -553,7 +574,7 @@ with tabs[3]:
                         "Compara los cantones: semejanzas, diferencias y prioridades de cada uno. ")
 
 # ---------- Acuerdos (tabla)
-with tabs[4]:
+with tabs[5]:
     if df.empty:
         st.info("Todavía no hay acuerdos.")
     else:
@@ -593,6 +614,136 @@ with tabs[4]:
         b3.download_button("Descargar Excel", xls.getvalue(), "acuerdos.xlsx",
                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                            width="stretch", icon=":material/table_view:")
+
+
+# ---------- Pregúntele a las actas
+LIMITE_PREGUNTAS = int(os.getenv("LIMITE_PREGUNTAS", "15"))  # por visita, para cuidar el plan gratuito de la IA
+EJEMPLOS = ["¿Qué ha decidido el concejo sobre recolección de basura?",
+            "¿Qué acuerdos sobre caminos se tomaron en 2026?",
+            "¿Qué becas o ayudas se han aprobado?"]
+
+with tabs[4]:
+    st.markdown("### Pregúntele a las actas")
+    st.caption("Escriba una pregunta en sus palabras. La IA busca entre los acuerdos cargados y responde citando "
+               "cada acuerdo, para que pueda verificarlo. Si nombra un cantón, un año o un tema, la búsqueda se "
+               "limita a eso.")
+    if df.empty:
+        st.info("Todavía no hay acuerdos para consultar.")
+    else:
+        hist = st.session_state.setdefault("conversacion", [])
+        usadas = st.session_state.get("preguntas_hechas", 0)
+        restantes = None if autorizado() and CLAVE else LIMITE_PREGUNTAS - usadas
+        cols = st.columns(len(EJEMPLOS))
+        sugerida = None
+        for col, ej in zip(cols, EJEMPLOS):
+            if col.button(ej, key=f"ej_{ej}", width="stretch"):
+                sugerida = ej
+        solo_vista = st.toggle("Buscar solo dentro de los filtros de la barra lateral", value=False)
+        with st.form("form_pregunta", clear_on_submit=True, border=False):
+            fc1, fc2 = st.columns([5, 1])
+            texto = fc1.text_input("Su pregunta", placeholder="Ej.: ¿Qué se ha decidido sobre agua potable en Acosta?",
+                                   label_visibility="collapsed")
+            enviar = fc2.form_submit_button("Preguntar", type="primary", width="stretch", icon=":material/send:")
+        pregunta = sugerida or (texto.strip() if enviar else "")
+        if pregunta:
+            if restantes is not None and restantes <= 0:
+                st.warning("Llegó al límite de preguntas de esta visita. Vuelva más tarde.")
+            else:
+                with st.spinner("Buscando en los acuerdos…"):
+                    try:
+                        resp, usados, filtros = consulta.responder(A if solo_vista else df, pregunta)
+                        st.session_state.preguntas_hechas = usadas + 1
+                        hist.insert(0, {"p": pregunta, "r": resp, "fuentes": consulta.citados(resp, usados),
+                                        "filtros": filtros, "n": len(usados)})
+                    except ia.ErrorIA as e:
+                        st.error(str(e))
+        for i, h in enumerate(hist):
+            with st.chat_message("user", avatar=":material/person:"):
+                st.markdown(h["p"])
+            with st.chat_message("assistant", avatar=str(ASSETS / "civica_marca.png")):
+                st.markdown(h["r"])
+                detalle = f"Se revisaron {h['n']} acuerdos"
+                if h["filtros"]:
+                    detalle += " · " + " · ".join(f"{k}: {', '.join(v)}" for k, v in h["filtros"].items())
+                st.caption(detalle)
+                if not h["fuentes"].empty:
+                    with st.expander(f"Ver los {len(h['fuentes'])} acuerdos citados"):
+                        for r in h["fuentes"].itertuples():
+                            st.markdown(f"**[{r.cita}] {esc(r.titulo)}**  \n"
+                                        f"{esc(r.canton)} · {esc(r.fecha or 's. f.')} · {esc(r.sesion)} · "
+                                        f"Acuerdo {esc(r.numero or 's. n.')}")
+                            st.caption(f"{r.tema}{' > ' + r.subtema if r.subtema else ''} — {str(r.texto)[:400]}")
+        if hist and st.button("Borrar conversación", icon=":material/delete_sweep:"):
+            st.session_state.conversacion = []
+            st.rerun()
+        if restantes is not None:
+            st.caption(f"Le quedan {max(restantes - (1 if pregunta else 0), 0)} preguntas en esta visita.")
+
+
+# ---------- Datos abiertos
+LICENCIA = os.getenv("LICENCIA_DATOS", "Creative Commons Atribución 4.0 (CC BY 4.0)")
+DICCIONARIO = pd.DataFrame([
+    ("canton", "Cantón donde se tomó el acuerdo"), ("provincia", "Provincia del cantón"),
+    ("fecha", "Fecha de la sesión (AAAA-MM-DD)"), ("sesion", "Tipo y número de sesión"),
+    ("numero", "Número del acuerdo según el acta"), ("titulo", "Resumen del acuerdo (máx. 15 palabras)"),
+    ("texto", "Texto del acuerdo (resumido si es muy largo)"), ("tema", "Tema según el tesauro de Cívica"),
+    ("subtema", "Subtema según el tesauro"), ("votacion", "Resultado de la votación, si el acta lo indica"),
+    ("firme", "Si el acuerdo quedó en firme (verdadero/falso)"),
+    ("manual", "Si una persona corrigió el tema a mano"), ("acta_id", "Identificador del acta de origen"),
+    ("id", "Identificador único del acuerdo"),
+], columns=["Columna", "Descripción"])
+
+with tabs[6]:
+    st.markdown("### Datos abiertos")
+    st.write("Toda la información de esta plataforma se puede descargar libremente para investigar, verificar o "
+             "construir otras herramientas. Los datos se actualizan cada vez que se cargan actas nuevas.")
+    if df.empty:
+        st.info("Todavía no hay datos para descargar.")
+    else:
+        actas_pub = almacen.actas_df()
+        ultima = pd.to_datetime(actas_pub.creado.max(), unit="s").strftime("%Y-%m-%d") if len(actas_pub) else "—"
+        tarjetas([("📄", f"{len(df):,}".replace(",", "."), "acuerdos", AZUL),
+                  ("🗂️", len(actas_pub), "actas procesadas", VERDE),
+                  ("📍", df.canton.nunique(), "cantones", AMARILLO),
+                  ("🔄", ultima, "última actualización", NARANJA)])
+        publico = df.drop(columns=["anio"], errors="ignore")
+        cols_orden = [c for c in ["id", "acta_id", "canton", "provincia", "fecha", "sesion", "numero", "titulo",
+                                  "texto", "tema", "subtema", "votacion", "firme", "manual"] if c in publico]
+        publico = publico[cols_orden].sort_values(["fecha", "canton"], ascending=[False, True])
+        with st.container(border=True):
+            st.markdown("#### Descargas")
+            d1, d2, d3 = st.columns(3)
+            d1.download_button("Acuerdos · CSV", publico.to_csv(index=False).encode("utf-8-sig"),
+                               "acuerdos_municipales.csv", "text/csv", width="stretch", icon=":material/download:")
+            xls_pub = io.BytesIO()
+            publico.to_excel(xls_pub, index=False)
+            d2.download_button("Acuerdos · Excel", xls_pub.getvalue(), "acuerdos_municipales.xlsx",
+                               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                               width="stretch", icon=":material/table_view:")
+            d3.download_button("Acuerdos · JSON", publico.to_json(orient="records", force_ascii=False, indent=1),
+                               "acuerdos_municipales.json", "application/json", width="stretch",
+                               icon=":material/data_object:")
+            e1, e2, e3 = st.columns(3)
+            resumen_ct = df.groupby(["provincia", "canton", "tema"]).size().reset_index(name="acuerdos")
+            e1.download_button("Resumen cantón × tema · CSV", resumen_ct.to_csv(index=False).encode("utf-8-sig"),
+                               "resumen_canton_tema.csv", "text/csv", width="stretch", icon=":material/download:")
+            e2.download_button("Lista de actas · CSV",
+                               actas_pub.drop(columns=["creado"], errors="ignore").to_csv(index=False).encode("utf-8-sig"),
+                               "actas_procesadas.csv", "text/csv", width="stretch", icon=":material/download:")
+            e3.download_button("Tesauro · TXT", texto_tesauro().encode("utf-8"), "tesauro_civica.txt", "text/plain",
+                               width="stretch", icon=":material/download:")
+        c1, c2 = st.columns([3, 2], gap="large")
+        with c1:
+            st.markdown("#### Diccionario de datos")
+            st.dataframe(DICCIONARIO, hide_index=True, width="stretch")
+        with c2:
+            st.markdown("#### Licencia y forma de citar")
+            st.write(f"**Licencia:** {LICENCIA}. Puede usar, compartir y adaptar los datos indicando la fuente.")
+            st.write("**Cómo citar:**")
+            st.code(f"Cívica ({ultima[:4]}). Acuerdos municipales de Costa Rica [conjunto de datos]. "
+                    f"Disponible en https://acuerdosmunicipalescostarica.streamlit.app", language=None)
+            st.caption("Los acuerdos se extraen y clasifican con inteligencia artificial a partir de las actas "
+                       "municipales. Pueden contener errores: verifique con el acta original.")
 
 
 # ---------- Administrar
@@ -707,7 +858,7 @@ def seccion_reclasificar():
             st.error(str(e))
 
 
-with tabs[5]:
+with tabs[7]:
     if not autorizado():
         st.markdown("### Administración")
         st.info("Escriba la contraseña de administración en la **barra lateral** (a la izquierda) para cargar "
