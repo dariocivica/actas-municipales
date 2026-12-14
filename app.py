@@ -573,17 +573,19 @@ with tabs[2]:
             ("✅", f"{round(100 * P.firme.mean()) if len(P) else 0}%", "en firme", NARANJA),
         ])
         if not P.empty:
-            clave_inf = f"pdf_{elegido}_{anio}"
             ci1, ci2 = st.columns([3, 1])
             ci1.caption("Descargue un informe en PDF con el diseño de Cívica: indicadores, temas, comparación con el "
-                        "resto del país, evolución y la lista de acuerdos. Si generó el resumen con IA (más abajo), "
-                        "también se incluye.")
+                        "resto del país y evolución. Si generó el resumen con IA (más abajo), también se incluye.")
+            con_lista = ci1.checkbox("Incluir la lista completa de acuerdos", value=False,
+                                     key=f"lista_{elegido}_{anio}",
+                                     help="Agrega al final cada acuerdo con su texto. El informe queda más largo.")
+            clave_inf = f"pdf_{elegido}_{anio}_{con_lista}"
             if ci2.button("Preparar informe PDF", key=f"btn_{clave_inf}", width="stretch", icon=":material/picture_as_pdf:"):
                 with st.spinner("Armando el informe…"):
                     st.session_state[clave_inf] = informe.generar(
                         elegido, provincia_de(elegido), P, resto,
                         f"Año {anio}" if anio != "Todos" else "Todos los años cargados",
-                        COLOR_TEMA, st.session_state.get(f"ia_perfil_{elegido}_{anio}"))
+                        COLOR_TEMA, st.session_state.get(f"ia_perfil_{elegido}_{anio}"), incluir_acuerdos=con_lista)
             if st.session_state.get(clave_inf):
                 ci2.download_button("Descargar PDF", st.session_state[clave_inf],
                                     f"Informe acuerdos {elegido}.pdf", "application/pdf", type="primary",
