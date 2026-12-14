@@ -171,3 +171,40 @@ def procesar_acta(nombre: str, datos: bytes, terminos: list, canton_dado: str = 
     meta["acuerdos"] = acuerdos
     avance(f"Listo: {len(acuerdos)} acuerdos", 1.0)
     return meta
+
+
+# ---------- 3. Reclasificar acuerdos ya guardados ----------
+
+PROMPT_RECLASIFICAR = """Eres analista de acuerdos municipales de Costa Rica.
+Clasifica cada acuerdo de la lista con UN tema y UN subtema de este tesauro, copiando los nombres exactos.
+Si ninguno aplica, usa tema "Sin clasificar" y subtema "".
+TESAURO:
+{tesauro}
+
+ACUERDOS (número | título | texto):
+{lista}
+
+Responde SOLO con JSON con esta forma, un elemento por acuerdo y con el mismo número:
+{{"r": [{{"n": 1, "tema": "", "subtema": ""}}]}}
+"""
+
+
+def reclasificar(acuerdos: list[dict], terminos: list, avance=None, lote: int = 25) -> list[tuple[str, str, str]]:
+    """Recibe [{'id','titulo','texto'}] y devuelve [(id, tema, subtema)] validados con el tesauro.
+    No vuelve a leer los PDF: usa el título y el texto ya guardados."""
+    avance = avance or (lambda msg, p: None)
+    lista_tesauro = tz.para_prompt(terminos)
+    salida = []
+    for k in range(0, len(acuerdos), lote):
+        grupo = acuerdos[k:k + lote]
+        avance(f"Reclasificando {k + len(grupo)} de {len(acuerdos)} acuerdos", (k + len(grupo)) / len(acuerdos))
+        lista = "\n".join(f"{n} | {a['titulo']} | {str(a['texto'])[:600]}" for n, a in enumerate(grupo, start=1))
+        r = ia.preguntar_json(PROMPT_RECLASIFICAR.format(tesauro=lista_tesauro, lista=lista))
+        for item in r.get("r") or []:
+            try:
+                a = grupo[int(item.get("n")) - 1]
+            except (TypeError, ValueError, IndexError):
+                continue
+            tema, sub = tz.validar(terminos, item.get("tema", ""), item.get("subtema", ""))
+            salida.append((a["id"], tema, sub))
+    return salida

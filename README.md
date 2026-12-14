@@ -116,10 +116,16 @@ Sin `DATABASE_URL`, la aplicación usa SQLite local, como antes.
 - Con modelos locales pequeños, baje `TAM_FRAGMENTO` en `ia.py` (por ejemplo, a 8000).
 - Revise con frecuencia los "Sin clasificar": le dicen qué términos le faltan al tesauro.
 
+## Diseño
+
+La aplicación usa la identidad de Cívica: los colores Azul Fresco, Verde Sostenible, Amarillo Colaborativo, Naranja Creativa y Blanco Aire, y la tipografía Figtree. Los colores se definen al inicio de `app.py` y el tema en `.streamlit/config.toml`. El logo está en `assets/`.
+
 ## Estructura
 
 ```
 app.py          página web (Streamlit)
+assets/         logo y marca de Cívica
+.streamlit/     tema de colores
 extractor.py    lectura de archivos, OCR y extracción de acuerdos
 ia.py           conexión con Ollama o con la API de Claude
 tesauro.py      lectura y validación del tesauro
