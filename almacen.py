@@ -1,75 +1,114 @@
-"""Base de datos SQLite (un archivo: datos/actas.db)."""
-import sqlite3
+"""Base de datos.
+
+- En la nube: PostgreSQL (por ejemplo Supabase). Defina DATABASE_URL en los "secrets".
+- En su computadora: si no hay DATABASE_URL, usa un archivo SQLite en datos/actas.db.
+"""
+import os
 import time
 import uuid
+from functools import lru_cache
 from pathlib import Path
 
 import pandas as pd
+from sqlalchemy import create_engine, text
 
 from cantones import provincia_de
 
-RUTA = Path(__file__).parent / "datos" / "actas.db"
+RUTA_SQLITE = Path(__file__).parent / "datos" / "actas.db"
 
-ESQUEMA = """
-CREATE TABLE IF NOT EXISTS actas (
-    id TEXT PRIMARY KEY, archivo TEXT, canton TEXT, provincia TEXT,
-    sesion TEXT, fecha TEXT, n_acuerdos INTEGER, creado REAL
-);
-CREATE TABLE IF NOT EXISTS acuerdos (
-    id TEXT PRIMARY KEY, acta_id TEXT REFERENCES actas(id) ON DELETE CASCADE,
-    canton TEXT, provincia TEXT, fecha TEXT, sesion TEXT, numero TEXT,
-    titulo TEXT, texto TEXT, tema TEXT, subtema TEXT, votacion TEXT, firme INTEGER
-);
-CREATE INDEX IF NOT EXISTS idx_acuerdos_canton ON acuerdos(canton);
-CREATE INDEX IF NOT EXISTS idx_acuerdos_tema ON acuerdos(tema);
-"""
+ESQUEMA = [
+    """CREATE TABLE IF NOT EXISTS actas (
+        id TEXT PRIMARY KEY, archivo TEXT, canton TEXT, provincia TEXT,
+        sesion TEXT, fecha TEXT, n_acuerdos INTEGER, creado REAL)""",
+    """CREATE TABLE IF NOT EXISTS acuerdos (
+        id TEXT PRIMARY KEY, acta_id TEXT, canton TEXT, provincia TEXT, fecha TEXT,
+        sesion TEXT, numero TEXT, titulo TEXT, texto TEXT, tema TEXT, subtema TEXT,
+        votacion TEXT, firme INTEGER)""",
+    "CREATE INDEX IF NOT EXISTS idx_acuerdos_canton ON acuerdos(canton)",
+    "CREATE INDEX IF NOT EXISTS idx_acuerdos_acta ON acuerdos(acta_id)",
+    "CREATE TABLE IF NOT EXISTS config (clave TEXT PRIMARY KEY, valor TEXT)",
+]
 
 
-def conectar() -> sqlite3.Connection:
-    RUTA.parent.mkdir(exist_ok=True)
-    con = sqlite3.connect(RUTA)
-    con.execute("PRAGMA foreign_keys = ON")
-    con.executescript(ESQUEMA)
-    return con
+def _url() -> str:
+    url = os.getenv("DATABASE_URL", "").strip()
+    if not url:
+        RUTA_SQLITE.parent.mkdir(exist_ok=True)
+        return f"sqlite:///{RUTA_SQLITE}"
+    # Supabase entrega "postgresql://..." o "postgres://..."; usamos el controlador psycopg 3
+    for pref in ("postgresql://", "postgres://"):
+        if url.startswith(pref):
+            return "postgresql+psycopg://" + url[len(pref):]
+    return url
+
+
+@lru_cache(maxsize=1)
+def motor():
+    eng = create_engine(_url(), pool_pre_ping=True)
+    with eng.begin() as con:
+        for sql in ESQUEMA:
+            con.execute(text(sql))
+    return eng
+
+
+def es_nube() -> bool:
+    return not _url().startswith("sqlite")
 
 
 def guardar_acta(archivo: str, resultado: dict) -> str:
     acta_id = uuid.uuid4().hex
     canton = resultado["canton"]
     prov = provincia_de(canton)
-    with conectar() as con:
-        con.execute(
-            "INSERT INTO actas VALUES (?,?,?,?,?,?,?,?)",
-            (acta_id, archivo, canton, prov, resultado["sesion"], resultado["fecha"],
-             len(resultado["acuerdos"]), time.time()),
-        )
-        con.executemany(
-            "INSERT INTO acuerdos VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            [(uuid.uuid4().hex, acta_id, canton, prov, resultado["fecha"], resultado["sesion"],
-              a["numero"], a["titulo"], a["texto"], a["tema"], a["subtema"], a["votacion"],
-              int(a["firme"])) for a in resultado["acuerdos"]],
-        )
+    with motor().begin() as con:
+        con.execute(text("""INSERT INTO actas (id, archivo, canton, provincia, sesion, fecha, n_acuerdos, creado)
+                            VALUES (:id, :archivo, :canton, :prov, :sesion, :fecha, :n, :creado)"""),
+                    dict(id=acta_id, archivo=archivo, canton=canton, prov=prov, sesion=resultado["sesion"],
+                         fecha=resultado["fecha"], n=len(resultado["acuerdos"]), creado=time.time()))
+        filas = [dict(id=uuid.uuid4().hex, acta_id=acta_id, canton=canton, prov=prov, fecha=resultado["fecha"],
+                      sesion=resultado["sesion"], numero=a["numero"], titulo=a["titulo"], texto=a["texto"],
+                      tema=a["tema"], subtema=a["subtema"], votacion=a["votacion"], firme=int(a["firme"]))
+                 for a in resultado["acuerdos"]]
+        if filas:
+            con.execute(text("""INSERT INTO acuerdos (id, acta_id, canton, provincia, fecha, sesion, numero,
+                                titulo, texto, tema, subtema, votacion, firme)
+                                VALUES (:id, :acta_id, :canton, :prov, :fecha, :sesion, :numero, :titulo,
+                                :texto, :tema, :subtema, :votacion, :firme)"""), filas)
     return acta_id
 
 
 def acuerdos_df() -> pd.DataFrame:
-    with conectar() as con:
-        df = pd.read_sql_query("SELECT * FROM acuerdos", con)
-    df["firme"] = df["firme"].astype(bool)
+    with motor().connect() as con:
+        df = pd.read_sql_query(text("SELECT * FROM acuerdos"), con)
+    for col in ("fecha", "sesion", "numero", "titulo", "texto", "tema", "subtema", "votacion", "canton", "provincia"):
+        df[col] = df[col].fillna("").astype(str)
+    df["firme"] = df["firme"].fillna(0).astype(int).astype(bool)
     return df
 
 
 def actas_df() -> pd.DataFrame:
-    with conectar() as con:
-        return pd.read_sql_query("SELECT * FROM actas ORDER BY creado DESC", con)
+    with motor().connect() as con:
+        return pd.read_sql_query(text("SELECT * FROM actas ORDER BY creado DESC"), con)
 
 
 def cambiar_tema(acuerdo_id: str, tema: str, subtema: str) -> None:
-    with conectar() as con:
-        con.execute("UPDATE acuerdos SET tema=?, subtema=? WHERE id=?", (tema, subtema, acuerdo_id))
+    with motor().begin() as con:
+        con.execute(text("UPDATE acuerdos SET tema=:t, subtema=:s WHERE id=:id"),
+                    dict(t=tema, s=subtema, id=acuerdo_id))
 
 
 def borrar_acta(acta_id: str) -> None:
-    with conectar() as con:
-        con.execute("DELETE FROM acuerdos WHERE acta_id=?", (acta_id,))
-        con.execute("DELETE FROM actas WHERE id=?", (acta_id,))
+    with motor().begin() as con:
+        con.execute(text("DELETE FROM acuerdos WHERE acta_id=:id"), dict(id=acta_id))
+        con.execute(text("DELETE FROM actas WHERE id=:id"), dict(id=acta_id))
+
+
+def leer_config(clave: str):
+    with motor().connect() as con:
+        fila = con.execute(text("SELECT valor FROM config WHERE clave=:c"), dict(c=clave)).fetchone()
+    return fila[0] if fila else None
+
+
+def guardar_config(clave: str, valor: str) -> None:
+    with motor().begin() as con:
+        con.execute(text("DELETE FROM config WHERE clave=:c"), dict(c=clave))
+        con.execute(text("INSERT INTO config (clave, valor) VALUES (:c, :v)"), dict(c=clave, v=valor))

@@ -7,5 +7,6 @@ pytesseract>=0.3.13
 pillow>=10.0
 requests>=2.32
 openpyxl>=3.1
-# Solo si va a usar la API de Claude en lugar de Ollama:
-# anthropic>=0.40
+sqlalchemy>=2.0
+psycopg[binary]>=3.2
+anthropic>=0.40

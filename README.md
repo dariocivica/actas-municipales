@@ -89,18 +89,17 @@ Se abre en el navegador en http://localhost:8501.
 
 Para ver el mapa, guarde los límites cantonales de Costa Rica como `datos/cantones.geojson`. Se pueden descargar del SNIT (https://www.snitcr.go.cr) y convertir a GeoJSON con QGIS. La aplicación detecta sola qué campo del archivo trae el nombre del cantón.
 
-## Publicarla como página web
+## Publicarla en la nube (Streamlit Community Cloud + Supabase + API de Claude)
 
-- **En la red de la oficina:** corra `streamlit run app.py --server.address 0.0.0.0`. Así otras computadoras entran con `http://IP-del-servidor:8501`.
-- **En internet, con servidor propio (Ubuntu):**
-  - Instale todo como arriba.
-  - Use `systemd` para que la aplicación arranque sola.
-  - Ponga Nginx como proxy con HTTPS (Let's Encrypt).
-  - Ollama puede correr en el mismo servidor si tiene suficiente memoria.
-- **Streamlit Community Cloud (gratis):**
-  - Suba el proyecto a GitHub y conéctelo en https://share.streamlit.io.
-  - Ahí no se puede correr Ollama, así que use la opción B (API).
-  - SQLite se borra cuando el servicio reinicia. Para guardar datos permanentes, cambie `almacen.py` a PostgreSQL (por ejemplo, Supabase o Neon).
+1. **Supabase.** Cree un proyecto en https://supabase.com. Luego, en el botón **Connect**, copie la cadena de conexión **Session pooler**.
+2. **IA gratis:** en https://aistudio.google.com/apikey cree una clave de Gemini. (O, de pago, una clave de Claude en https://console.anthropic.com.)
+3. **GitHub.** Cree un repositorio y suba todos estos archivos.
+4. **Streamlit Cloud.** En https://share.streamlit.io, haga clic en **Create app** y escoja su repositorio. Como archivo principal ponga `app.py`. En **Advanced settings > Secrets**, pegue el contenido de `.streamlit/secrets.toml.ejemplo` con sus datos reales.
+5. El archivo `packages.txt` instala Tesseract en la nube automáticamente.
+
+Con `APP_PASSWORD`, cualquiera puede ver el tablero, pero solo quien tenga la contraseña puede cargar actas, editar o usar la IA.
+
+Sin `DATABASE_URL`, la aplicación usa SQLite local, como antes.
 
 ## Consejos para mejorar la precisión
 
@@ -117,8 +116,9 @@ extractor.py    lectura de archivos, OCR y extracción de acuerdos
 ia.py           conexión con Ollama o con la API de Claude
 tesauro.py      lectura y validación del tesauro
 tesauro.txt     su tesauro
-almacen.py      base de datos SQLite
+almacen.py      base de datos (PostgreSQL en la nube o SQLite local)
 cantones.py     provincias y cantones de Costa Rica
+packages.txt    programas del sistema para la nube (Tesseract)
 ```
 
 ## Licencia

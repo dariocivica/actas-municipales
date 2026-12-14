@@ -4,11 +4,21 @@ Ejecutar:  streamlit run app.py
 """
 import io
 import json
+import os
 from pathlib import Path
 
 import pandas as pd
 import plotly.express as px
 import streamlit as st
+
+# En la nube, las claves vienen de los "secrets" de Streamlit: las pasamos al entorno
+# antes de importar los módulos que las leen.
+try:
+    for _k, _v in st.secrets.items():
+        if isinstance(_v, (str, int, float)):
+            os.environ.setdefault(_k, str(_v))
+except Exception:  # sin archivo de secrets (uso local)
+    pass
 
 import almacen
 import extractor
@@ -41,15 +51,45 @@ h1, h2, h3 {{ font-family: 'Overpass', sans-serif; font-weight: 800 !important; 
   Aquí ve qué decide cada cantón, sobre qué y cuándo.</p>
 </div>
 """, unsafe_allow_html=True)
-st.caption(f"Modelo de IA: {ia.descripcion()}")
+st.caption(f"Modelo de IA: {ia.descripcion()} · Base de datos: {'nube' if almacen.es_nube() else 'local'}")
 
-terminos = tz.cargar(RUTA_TESAURO)
+
+# ------------------------------------------------------------------ Contraseña
+# Si define APP_PASSWORD en los secrets, cualquiera puede VER el tablero,
+# pero solo quien sepa la contraseña puede cargar actas, editar o usar la IA (que cuesta dinero).
+CLAVE = os.getenv("APP_PASSWORD", "")
+
+
+def autorizado() -> bool:
+    return not CLAVE or st.session_state.get("ok", False)
+
+
+def pedir_clave(donde: str) -> bool:
+    if autorizado():
+        return True
+    st.info("Esta sección requiere la contraseña de administración.")
+    c = st.text_input("Contraseña", type="password", key=f"clave_{donde}")
+    if c:
+        if c == CLAVE:
+            st.session_state.ok = True
+            st.rerun()
+        st.error("Contraseña incorrecta.")
+    return False
+
+
+def texto_tesauro() -> str:
+    guardado = almacen.leer_config("tesauro")
+    if guardado is not None:
+        return guardado
+    return RUTA_TESAURO.read_text(encoding="utf-8") if RUTA_TESAURO.exists() else ""
+
+
+terminos = tz.parsear(texto_tesauro())
 tab_tablero, tab_cargar, tab_tesauro = st.tabs(["📊 Tablero", "📄 Cargar actas", "🗂️ Tesauro"])
 
 
 # ------------------------------------------------------------------ Cargar actas
-with tab_cargar:
-    st.subheader("Cargar actas")
+def seccion_cargar():
     st.write("PDF (con texto o escaneados), Word (.docx) o .txt. Si deja el cantón vacío, "
              "la IA lo toma del encabezado del acta.")
     if not terminos:
@@ -61,8 +101,8 @@ with tab_cargar:
         for f in archivos:
             caja = st.status(f"{f.name}", expanded=False)
             barra = caja.progress(0.0)
-            def avance(msg, p, _caja=caja, _barra=barra):
-                _caja.update(label=f"{f.name} — {msg}")
+            def avance(msg, p, _caja=caja, _barra=barra, _n=f.name):
+                _caja.update(label=f"{_n} — {msg}")
                 _barra.progress(min(max(p, 0.0), 1.0))
             try:
                 res = extractor.procesar_acta(
@@ -89,18 +129,15 @@ with tab_cargar:
             st.rerun()
 
 
-# ------------------------------------------------------------------ Tesauro
-with tab_tesauro:
-    st.subheader("Su tesauro")
+def seccion_tesauro():
     st.write("Una línea por subtema: `Tema > Subtema | sinónimo; sinónimo`. "
              "También puede pegar tres columnas de Excel (tema, subtema, sinónimos). "
              "Lo que no encaje queda como **Sin clasificar**: eso le indica qué términos faltan.")
     c1, c2 = st.columns(2)
     with c1:
-        texto = st.text_area("Tesauro", RUTA_TESAURO.read_text(encoding="utf-8") if RUTA_TESAURO.exists() else "",
-                             height=420, label_visibility="collapsed")
+        texto = st.text_area("Tesauro", texto_tesauro(), height=420, label_visibility="collapsed")
         if st.button("Guardar tesauro", type="primary"):
-            RUTA_TESAURO.write_text(texto, encoding="utf-8")
+            almacen.guardar_config("tesauro", texto)
             st.success("Guardado.")
             st.rerun()
     with c2:
@@ -113,6 +150,17 @@ with tab_tesauro:
             with st.expander(tema, expanded=False):
                 for t in subs:
                     st.markdown(f"**{t.subtema or '(general)'}** — {', '.join(t.sinonimos)}")
+
+
+with tab_cargar:
+    st.subheader("Cargar actas")
+    if pedir_clave("cargar"):
+        seccion_cargar()
+
+with tab_tesauro:
+    st.subheader("Su tesauro")
+    if pedir_clave("tesauro"):
+        seccion_tesauro()
 
 
 # ------------------------------------------------------------------ Tablero
@@ -210,7 +258,8 @@ with tab_tablero:
 
     # Análisis escrito por la IA
     st.markdown("### Análisis con IA")
-    if st.button("Analizar la selección actual", type="primary"):
+    if st.button("Analizar la selección actual", type="primary", disabled=not autorizado(),
+                 help=None if autorizado() else "Requiere la contraseña de administración"):
         alcance = ", ".join(x for x in [
             cant if cant != "Todos" else (f"provincia {prov}" if prov != "Todas" else "todos los cantones"),
             f"tema {tema}" if tema != "Todos" else "", f"año {anio}" if anio != "Todos" else "",
@@ -256,7 +305,7 @@ with tab_tablero:
     cambios = editada.merge(tabla[["id", "clasificacion"]], on="id", suffixes=("", "_antes"))
     cambios = cambios[cambios.clasificacion != cambios.clasificacion_antes]
     b1, b2, b3 = st.columns([1, 1, 3])
-    if b1.button(f"Guardar cambios ({len(cambios)})", disabled=cambios.empty):
+    if b1.button(f"Guardar cambios ({len(cambios)})", disabled=cambios.empty or not autorizado()):
         for r in cambios.itertuples():
             tema_n, _, sub_n = r.clasificacion.partition(" > ")
             almacen.cambiar_tema(r.id, tema_n, sub_n)
