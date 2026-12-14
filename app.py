@@ -341,7 +341,7 @@ def mapa(D):
     fig.update_yaxes(visible=False, scaleanchor="x", scaleratio=1.015)
     fig.update_layout(height=600, margin=dict(l=0, r=0, t=0, b=0), hovermode="closest",
                       legend=dict(orientation="v", x=1.0, y=0.95, title_text="Tema más frecuente"))
-    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False, "scrollZoom": False})
+    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False, "scrollZoom": False}, key="grafico_1")
     con = int(sum(1 for c in con_mapa if conteo.get(c, 0) > 0))
     st.caption(f"{con} de {len(con_mapa)} cantones con acuerdos en esta vista. "
                "Límites cantonales: Who's On First / Mesoshapes (CC BY 4.0).")
@@ -416,7 +416,7 @@ with tabs[0]:
             with c1:
                 with st.container(border=True):
                     st.markdown("#### ¿Sobre qué se decide?")
-                    st.plotly_chart(barras_temas(A), width="stretch", config={"displayModeBar": False})
+                    st.plotly_chart(barras_temas(A), width="stretch", config={"displayModeBar": False}, key="grafico_2")
             with c2:
                 with st.container(border=True):
                     st.markdown("#### Últimos acuerdos")
@@ -427,7 +427,7 @@ with tabs[0]:
                     st.markdown(f'<div class="feed">{items}</div>', unsafe_allow_html=True)
             with st.container(border=True):
                 st.markdown("#### Acuerdos por mes")
-                st.plotly_chart(linea_tiempo(A), width="stretch", config={"displayModeBar": False})
+                st.plotly_chart(linea_tiempo(A), width="stretch", config={"displayModeBar": False}, key="grafico_3")
             st.markdown("#### Análisis con IA")
             analisis_ia(A, alcance_txt, f"ia_resumen_{alcance_txt}")
 
@@ -452,7 +452,7 @@ with tabs[1]:
                             labels=dict(x="Tema", y="Cantón", color="Acuerdos"))
             fig.update_layout(height=max(320, 34 * len(piv) + 170), coloraxis_showscale=False)
             fig.update_xaxes(side="top", tickangle=-30)
-            st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+            st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key="grafico_4")
 
 # ---------- Perfil del cantón
 with tabs[2]:
@@ -480,7 +480,7 @@ with tabs[2]:
             with c1:
                 with st.container(border=True):
                     st.markdown("#### Temas del cantón")
-                    st.plotly_chart(dona_temas(P), width="stretch", config={"displayModeBar": False})
+                    st.plotly_chart(dona_temas(P), width="stretch", config={"displayModeBar": False}, key="grafico_5")
             with c2:
                 with st.container(border=True):
                     st.markdown("#### Comparado con el resto del país")
@@ -496,11 +496,11 @@ with tabs[2]:
                                            cliponaxis=False,
                                            hovertemplate="%{y}: %{x:+.1f} puntos<extra></extra>"))
                     fig.update_layout(height=max(300, 34 * len(dif) + 40), xaxis_visible=False)
-                    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+                    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key="grafico_6")
                     st.caption("🟧 más que el resto del país · 🟩 menos que el resto del país")
             with st.container(border=True):
                 st.markdown("#### Acuerdos por mes")
-                st.plotly_chart(linea_tiempo(P), width="stretch", config={"displayModeBar": False})
+                st.plotly_chart(linea_tiempo(P), width="stretch", config={"displayModeBar": False}, key="grafico_7")
             with st.container(border=True):
                 st.markdown("#### Acuerdos recientes")
                 for r in P.sort_values("fecha", ascending=False).head(8).itertuples():
@@ -539,7 +539,7 @@ with tabs[3]:
                               legend=dict(orientation="h", y=1.08, x=0, title_text=""))
             with st.container(border=True):
                 st.markdown("#### Temas por cantón")
-                st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+                st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key="grafico_8")
             resumen = C.groupby("canton").agg(acuerdos=("id", "size"),
                                               sesiones=("acta_id", "nunique"),
                                               en_firme=("firme", "mean"),
