@@ -116,6 +116,18 @@ Sin `DATABASE_URL`, la aplicación usa SQLite local, como antes.
 - Con modelos locales pequeños, baje `TAM_FRAGMENTO` en `ia.py` (por ejemplo, a 8000).
 - Revise con frecuencia los "Sin clasificar": le dicen qué términos le faltan al tesauro.
 
+## Usuarios y niveles de acceso
+
+Hay dos roles, que se administran en **Administrar > Usuarios**:
+- **Administrador:** hace todo, incluido crear y administrar usuarios y ver la bitácora.
+- **Editor:** carga y borra actas, edita el tesauro, reclasifica, corrige temas y usa la IA sin límite.
+
+Las personas sin usuario solo consultan: tablero, mapa, perfiles, informes PDF, datos abiertos y hasta 15 preguntas por visita.
+
+**Acceso de emergencia:** el usuario `admin`, con la contraseña definida en `APP_PASSWORD` (Secrets), siempre entra como Administrador. Con él se crean las primeras cuentas.
+
+Las contraseñas se guardan cifradas (PBKDF2) y cada acción importante queda registrada en la **bitácora**.
+
 ## Funciones para el público
 
 - **Informe del cantón (PDF):** en *Perfil del cantón*, el botón *Preparar informe PDF* genera un informe con el diseño de Cívica.

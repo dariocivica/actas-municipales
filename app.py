@@ -144,12 +144,39 @@ def pill(texto, color):
     return f'<span class="pill" style="background:{color}22;color:{AZUL}">{esc(texto)}</span>'
 
 
-# ------------------------------------------------------------------ Acceso
-CLAVE = os.getenv("APP_PASSWORD", "")
+# ------------------------------------------------------------------ Acceso por usuarios y roles
+CLAVE_MAESTRA = os.getenv("APP_PASSWORD", "")  # acceso de emergencia: usuario «admin» + esta contraseña
+PERMISOS = {"admin": {"ia", "editar", "usuarios"}, "editor": {"ia", "editar"}}
+DESCRIPCION_ROLES = {
+    "admin": "Todo lo del Editor, más crear y administrar usuarios y ver la bitácora.",
+    "editor": "Cargar y borrar actas, editar el tesauro, reclasificar, corregir temas y usar la IA sin límite.",
+}
+HAY_USUARIOS = False  # se actualiza al leer la base de datos
 
 
-def autorizado() -> bool:
-    return not CLAVE or st.session_state.get("ok", False)
+def usuario_actual():
+    return st.session_state.get("usuario")
+
+
+def modo_abierto() -> bool:
+    """Uso local sin contraseña ni usuarios: todo queda abierto."""
+    return not CLAVE_MAESTRA and not HAY_USUARIOS
+
+
+def puede(permiso: str) -> bool:
+    if modo_abierto():
+        return True
+    u = usuario_actual()
+    return bool(u) and permiso in PERMISOS.get(u["rol"], set())
+
+
+def quien() -> str:
+    u = usuario_actual()
+    return u["usuario"] if u else "local"
+
+
+def nombre_rol(rol: str) -> str:
+    return almacen.ROLES.get(rol, rol)
 
 
 def texto_tesauro() -> str:
@@ -163,6 +190,7 @@ def texto_tesauro() -> str:
 try:
     df = almacen.acuerdos_df()
     terminos = tz.parsear(texto_tesauro())
+    HAY_USUARIOS = not almacen.usuarios_df().empty
 except Exception as e:
     st.markdown(f'<div class="hero"><h1>Acuerdos municipales</h1><p>No se pudo conectar con la base de datos.</p>{ARCOS}</div>',
                 unsafe_allow_html=True)
@@ -199,21 +227,60 @@ with st.sidebar:
         q = st.text_input("Buscar palabras", placeholder="Ej.: puente, patente, agua")
 
     st.divider()
-    st.markdown("### Administración")
-    if not CLAVE:
-        st.caption("Sin contraseña configurada: todas las funciones están abiertas.")
-    elif autorizado():
-        st.success("Sesión de administración activa", icon=":material/lock_open:")
-        if st.button("Cerrar sesión", width="stretch"):
-            st.session_state.ok = False
+    st.markdown("### Acceso del equipo")
+    u = usuario_actual()
+    if modo_abierto():
+        st.caption("Modo local sin usuarios: todas las funciones están abiertas.")
+    elif u:
+        st.success(f"**{u['nombre']}**  \n{nombre_rol(u['rol'])}", icon=":material/verified_user:")
+        if u["usuario"] != "admin" or HAY_USUARIOS and u.get("de_base"):
+            with st.expander("Cambiar mi contraseña"):
+                with st.form("mi_clave", clear_on_submit=True, border=False):
+                    actual = st.text_input("Contraseña actual", type="password")
+                    nueva = st.text_input("Nueva contraseña (mínimo 8 caracteres)", type="password")
+                    if st.form_submit_button("Cambiar", width="stretch"):
+                        if not almacen.verificar(u["usuario"], actual):
+                            st.error("La contraseña actual no es correcta.")
+                        else:
+                            try:
+                                almacen.cambiar_clave(u["usuario"], nueva)
+                                almacen.registrar(u["usuario"], "Cambió su contraseña")
+                                st.success("Contraseña cambiada.")
+                            except ValueError as e:
+                                st.error(str(e))
+        if st.button("Cerrar sesión", width="stretch", icon=":material/logout:"):
+            almacen.registrar(u["usuario"], "Cerró sesión")
+            st.session_state.usuario = None
             st.rerun()
     else:
-        c = st.text_input("Contraseña", type="password", placeholder="Para cargar y editar")
-        if c:
-            if c == CLAVE:
-                st.session_state.ok = True
-                st.rerun()
-            st.error("Contraseña incorrecta.")
+        import time as _t
+        bloqueo = st.session_state.get("bloqueo_hasta", 0)
+        if _t.time() < bloqueo:
+            st.warning(f"Demasiados intentos. Espere {int(bloqueo - _t.time())} segundos.")
+        else:
+            with st.form("ingreso", border=False):
+                usr = st.text_input("Usuario", placeholder="Su usuario")
+                pwd = st.text_input("Contraseña", type="password")
+                entrar = st.form_submit_button("Entrar", type="primary", width="stretch", icon=":material/login:")
+            if entrar and usr and pwd:
+                import hmac as _hmac
+                datos = None
+                if usr.strip().lower() == "admin" and CLAVE_MAESTRA and _hmac.compare_digest(pwd, CLAVE_MAESTRA):
+                    datos = {"usuario": "admin", "nombre": "Administración principal", "rol": "admin"}
+                else:
+                    datos = almacen.verificar(usr, pwd)
+                if datos:
+                    st.session_state.usuario = datos
+                    st.session_state.intentos = 0
+                    almacen.registrar(datos["usuario"], "Inició sesión")
+                    st.rerun()
+                else:
+                    st.session_state.intentos = st.session_state.get("intentos", 0) + 1
+                    if st.session_state.intentos >= 5:
+                        st.session_state.bloqueo_hasta = _t.time() + 60
+                        st.session_state.intentos = 0
+                    st.error("Usuario o contraseña incorrectos.")
+            st.caption("Solo para el equipo que administra la plataforma. Para consultar no necesita usuario.")
     st.caption(f"IA: {ia.descripcion()}  \nBase de datos: {'nube' if almacen.es_nube() else 'local'}")
 
 # Filtrado
@@ -258,14 +325,39 @@ def barras_temas(D, alto_min=300):
     return fig
 
 
-def linea_tiempo(D):
+MESES_ES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "set", "oct", "nov", "dic"]
+
+
+def linea_tiempo(D, clave):
+    """Acuerdos por mes: un mes por barra, con todos los meses del período (también los que no tienen acuerdos)."""
     m = D[D.fecha.str.match(r"^\d{4}-\d{2}", na=False)].assign(mes=lambda d: d.fecha.str[:7])
-    m = m.groupby(["mes", "tema"]).size().reset_index(name="acuerdos")
-    fig = px.bar(m, x="mes", y="acuerdos", color="tema",
-                 color_discrete_map={x: color_tema(x) for x in m.tema.unique()})
-    fig.update_traces(marker_cornerradius=4)
-    fig.update_layout(height=340, xaxis_title=None, yaxis_title="Acuerdos", bargap=0.25)
-    return fig
+    if m.empty:
+        st.caption("No hay fechas para mostrar.")
+        return
+    meses = pd.period_range(m.mes.min(), m.mes.max(), freq="M").strftime("%Y-%m").tolist()
+    etiqueta = {x: f"{MESES_ES[int(x[5:7]) - 1]} {x[:4]}" for x in meses}
+    modo = st.segmented_control("Ver", ["Total", "Por tema"], default="Total", key=f"modo_{clave}",
+                                label_visibility="collapsed") or "Total"
+    if modo == "Total":
+        t = m.groupby("mes").size().reindex(meses, fill_value=0).reset_index(name="acuerdos")
+        t["Mes"] = t.mes.map(etiqueta)
+        fig = px.bar(t, x="Mes", y="acuerdos", text=t.acuerdos.map(lambda v: str(v) if v else ""),
+                     color_discrete_sequence=[VERDE])
+        fig.update_traces(textposition="outside", cliponaxis=False, marker_cornerradius=5,
+                          hovertemplate="%{x}: %{y} acuerdos<extra></extra>")
+    else:
+        t = m.groupby(["mes", "tema"]).size().reset_index(name="acuerdos")
+        t["Mes"] = t.mes.map(etiqueta)
+        fig = px.bar(t, x="Mes", y="acuerdos", color="tema",
+                     color_discrete_map={x: color_tema(x) for x in t.tema.unique()},
+                     category_orders={"Mes": [etiqueta[x] for x in meses]})
+        fig.update_traces(hovertemplate="%{x} · %{fullData.name}: %{y}<extra></extra>")
+        fig.update_layout(legend=dict(orientation="h", y=-0.22, x=0))
+    fig.update_xaxes(type="category", categoryorder="array", categoryarray=[etiqueta[x] for x in meses],
+                     title=None, tickangle=0 if len(meses) <= 12 else -45)
+    fig.update_yaxes(title=None, rangemode="tozero")
+    fig.update_layout(height=360, bargap=0.35 if len(meses) > 3 else 0.6)
+    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key=f"grafico_{clave}")
 
 
 def dona_temas(D):
@@ -359,8 +451,8 @@ def analisis_ia(D, alcance, clave, enfoque=""):
     c1.caption("La IA lee los acuerdos de esta vista y escribe un análisis en lenguaje sencillo. "
                "Verifique siempre los datos con las actas originales.")
     if c2.button("Analizar con IA", key=f"btn_{clave}", type="primary", width="stretch",
-                 disabled=not autorizado() or D.empty,
-                 help=None if autorizado() else "Requiere la contraseña de administración"):
+                 disabled=not puede("ia") or D.empty,
+                 help=None if puede("ia") else "Disponible para el equipo con sesión iniciada"):
         stats = (f"Acuerdos: {len(D)}\nPor tema: {D.tema.value_counts().to_dict()}\n"
                  f"Por cantón: {D.canton.value_counts().to_dict()}\n"
                  f"Por subtema: {D.subtema.value_counts().head(15).to_dict()}")
@@ -432,7 +524,7 @@ with tabs[0]:
                     st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key="grafico_cantones")
             with st.container(border=True):
                 st.markdown("#### Acuerdos por mes")
-                st.plotly_chart(linea_tiempo(A), width="stretch", config={"displayModeBar": False}, key="grafico_3")
+                linea_tiempo(A, "resumen")
             st.markdown("#### Análisis con IA")
             analisis_ia(A, alcance_txt, f"ia_resumen_{alcance_txt}")
 
@@ -521,7 +613,7 @@ with tabs[2]:
                     st.caption("🟧 más que el resto del país · 🟩 menos que el resto del país")
             with st.container(border=True):
                 st.markdown("#### Acuerdos por mes")
-                st.plotly_chart(linea_tiempo(P), width="stretch", config={"displayModeBar": False}, key="grafico_7")
+                linea_tiempo(P, "perfil")
             with st.container(border=True):
                 st.markdown("#### Acuerdos recientes")
                 for r in P.sort_values("fecha", ascending=False).head(8).itertuples():
@@ -590,7 +682,7 @@ with tabs[5]:
         editada = st.data_editor(
             tabla.drop(columns=["tema", "subtema"]), hide_index=True, width="stretch", height=520,
             disabled=["id", "fecha", "canton", "sesion", "numero", "titulo", "votacion", "firme", "texto"]
-            + ([] if autorizado() else ["clasificacion"]),
+            + ([] if puede("editar") else ["clasificacion"]),
             column_config={
                 "id": None, "fecha": "Fecha", "canton": "Cantón", "sesion": "Sesión", "numero": "N.º",
                 "titulo": st.column_config.TextColumn("Acuerdo", width="large"),
@@ -601,10 +693,11 @@ with tabs[5]:
         cambios = editada.merge(tabla[["id", "clasificacion"]], on="id", suffixes=("", "_antes"))
         cambios = cambios[cambios.clasificacion != cambios.clasificacion_antes]
         b1, b2, b3 = st.columns([1.2, 1, 1])
-        if b1.button(f"Guardar cambios ({len(cambios)})", type="primary", disabled=cambios.empty or not autorizado()):
+        if b1.button(f"Guardar cambios ({len(cambios)})", type="primary", disabled=cambios.empty or not puede("editar")):
             for r in cambios.itertuples():
                 tema_n, _, sub_n = r.clasificacion.partition(" > ")
                 almacen.cambiar_tema(r.id, tema_n, sub_n)
+                almacen.registrar(quien(), "Corrigió tema", f"{r.titulo} → {r.clasificacion}")
             st.rerun()
         exportar = A.drop(columns=["id", "acta_id", "anio", "manual"], errors="ignore")
         b2.download_button("Descargar CSV", exportar.to_csv(index=False).encode("utf-8-sig"), "acuerdos.csv",
@@ -632,7 +725,7 @@ with tabs[4]:
     else:
         hist = st.session_state.setdefault("conversacion", [])
         usadas = st.session_state.get("preguntas_hechas", 0)
-        restantes = None if autorizado() and CLAVE else LIMITE_PREGUNTAS - usadas
+        restantes = None if puede("ia") else LIMITE_PREGUNTAS - usadas
         cols = st.columns(len(EJEMPLOS))
         sugerida = None
         for col, ej in zip(cols, EJEMPLOS):
@@ -765,7 +858,8 @@ def seccion_cargar():
             try:
                 res = extractor.procesar_acta(f.name, f.getvalue(), terminos,
                                               "" if canton_dado.startswith("(") else canton_dado, avance)
-                almacen.guardar_acta(f.name, res)
+                almacen.guardar_acta(f.name, res, quien())
+                almacen.registrar(quien(), "Cargó acta", f"{f.name} · {res['canton']} · {len(res['acuerdos'])} acuerdos")
                 caja.update(label=f"✅ {f.name}: {len(res['acuerdos'])} acuerdos · {res['canton']} "
                                   f"{('· ' + res['fecha']) if res['fecha'] else ''}", state="complete")
             except Exception as e:  # mostramos el error y seguimos con la siguiente acta
@@ -781,10 +875,12 @@ def seccion_actas():
     st.caption(f"{len(actas)} actas cargadas.")
     for _, a in actas.iterrows():
         c1, c2 = st.columns([6, 1])
+        por = f" · subida por {a.subido_por}" if "subido_por" in a and a.subido_por else ""
         c1.markdown(f"**{a.archivo}**  \n{a.canton} · {a.sesion or 's. n.'} · {a.fecha or 's. f.'} · "
-                    f"{a.n_acuerdos} acuerdos")
+                    f"{a.n_acuerdos} acuerdos{por}")
         if c2.button("Borrar", key=f"del_{a.id}", icon=":material/delete:"):
             almacen.borrar_acta(a.id)
+            almacen.registrar(quien(), "Borró acta", f"{a.archivo} · {a.canton}")
             st.rerun()
 
 
@@ -797,6 +893,7 @@ def seccion_tesauro():
         texto = st.text_area("Tesauro", texto_tesauro(), height=440, label_visibility="collapsed")
         if st.button("Guardar tesauro", type="primary", icon=":material/save:"):
             almacen.guardar_config("tesauro", texto)
+            almacen.registrar(quien(), "Guardó el tesauro", f"{len(tz.parsear(texto))} subtemas")
             st.success("Guardado.")
             st.rerun()
     with c2:
@@ -846,6 +943,7 @@ def seccion_reclasificar():
             antes = dict(zip(sel.id, zip(sel.tema, sel.subtema)))
             distintos = [c for c in cambios if antes.get(c[0]) != (c[1], c[2])]
             almacen.reclasificar(cambios)
+            almacen.registrar(quien(), "Reclasificó acuerdos", f"{alcance}: {len(cambios)} revisados, {len(distintos)} cambiaron")
             barra.progress(1.0, text="Listo")
             st.success(f"Se revisaron {len(cambios)} acuerdos; {len(distintos)} cambiaron de tema.")
             if distintos:
@@ -858,13 +956,125 @@ def seccion_reclasificar():
             st.error(str(e))
 
 
+def seccion_usuarios():
+    st.write("Cree cuentas para su equipo y asigne a cada persona un nivel de acceso.")
+    with st.container(border=True):
+        cols = st.columns(len(DESCRIPCION_ROLES))
+        for col, (rol, desc) in zip(cols, DESCRIPCION_ROLES.items()):
+            col.markdown(f"**{nombre_rol(rol)}**")
+            col.caption(desc)
+        st.caption("Las personas sin usuario pueden ver el tablero, el mapa, los perfiles, descargar datos abiertos e "
+                   f"informes, y hacer hasta {LIMITE_PREGUNTAS} preguntas a las actas por visita.")
+    us = almacen.usuarios_df()
+    if not us.empty:
+        vista = us.assign(
+            rol=us.rol.map(nombre_rol), activo=us.activo.astype(bool),
+            ultimo_ingreso=pd.to_datetime(us.ultimo_ingreso, unit="s").dt.tz_localize("UTC")
+            .dt.tz_convert("America/Costa_Rica").dt.strftime("%Y-%m-%d %H:%M").fillna("nunca"))
+        st.dataframe(vista[["usuario", "nombre", "rol", "activo", "ultimo_ingreso"]], hide_index=True, width="stretch",
+                     column_config={"usuario": "Usuario", "nombre": "Nombre", "rol": "Rol", "activo": "Activo",
+                                    "ultimo_ingreso": "Último ingreso"})
+    c1, c2 = st.columns(2, gap="large")
+    with c1:
+        with st.container(border=True):
+            st.markdown("#### Crear usuario")
+            with st.form("nuevo_usuario", clear_on_submit=True, border=False):
+                nu = st.text_input("Usuario", placeholder="ej.: mrodriguez")
+                nn = st.text_input("Nombre completo")
+                nr = st.selectbox("Rol", list(almacen.ROLES), format_func=nombre_rol, index=1)
+                nc = st.text_input("Contraseña temporal (mínimo 8 caracteres)", type="password")
+                if st.form_submit_button("Crear usuario", type="primary", icon=":material/person_add:"):
+                    if nu.strip().lower() == "admin":
+                        st.error("«admin» está reservado para el acceso de emergencia. Use otro nombre.")
+                    else:
+                        try:
+                            almacen.crear_usuario(nu, nn, nr, nc)
+                            almacen.registrar(quien(), "Creó usuario", f"{nu.strip().lower()} ({nombre_rol(nr)})")
+                            st.success(f"Usuario creado. Entréguele a la persona su usuario y la contraseña temporal; "
+                                       f"podrá cambiarla en la barra lateral.")
+                        except ValueError as e:
+                            st.error(str(e))
+    with c2:
+        with st.container(border=True):
+            st.markdown("#### Modificar usuario")
+            if us.empty:
+                st.caption("Todavía no hay usuarios.")
+                return
+            sel = st.selectbox("Usuario", us.usuario.tolist(),
+                               format_func=lambda x: f"{x} · {us.set_index('usuario').nombre.get(x) or ''}")
+            fila = us.set_index("usuario").loc[sel]
+            yo = sel == quien()
+            admins_activos = int(((us.rol == "admin") & (us.activo == 1)).sum())
+            ultimo_admin = fila.rol == "admin" and admins_activos <= 1 and not CLAVE_MAESTRA
+            nr = st.selectbox("Rol", list(almacen.ROLES), index=list(almacen.ROLES).index(fila.rol)
+                              if fila.rol in almacen.ROLES else 1, format_func=nombre_rol, key="rol_mod")
+            activo = st.toggle("Cuenta activa", value=bool(fila.activo), key="act_mod")
+            b1, b2 = st.columns(2)
+            if b1.button("Guardar", type="primary", width="stretch", icon=":material/save:"):
+                if (yo or ultimo_admin) and (nr != "admin" or not activo):
+                    st.error("No puede quitarse a sí mismo el rol de Administrador ni dejar la plataforma sin administradores.")
+                else:
+                    almacen.actualizar_usuario(sel, rol=nr, activo=activo)
+                    almacen.registrar(quien(), "Modificó usuario", f"{sel}: {nombre_rol(nr)}, {'activo' if activo else 'inactivo'}")
+                    st.success("Cambios guardados.")
+                    st.rerun()
+            with st.expander("Restablecer contraseña"):
+                with st.form("reset_clave", clear_on_submit=True, border=False):
+                    rc = st.text_input("Nueva contraseña temporal", type="password")
+                    if st.form_submit_button("Restablecer"):
+                        try:
+                            almacen.cambiar_clave(sel, rc)
+                            almacen.registrar(quien(), "Restableció contraseña", sel)
+                            st.success("Contraseña restablecida.")
+                        except ValueError as e:
+                            st.error(str(e))
+            with st.expander("Eliminar usuario"):
+                if yo or ultimo_admin:
+                    st.caption("No puede eliminar su propia cuenta ni al último administrador.")
+                else:
+                    st.caption("Prefiera desactivar la cuenta: así se conserva su historial en la bitácora.")
+                    if st.checkbox(f"Confirmo que quiero eliminar a «{sel}»", key="conf_borrar"):
+                        if st.button("Eliminar definitivamente", icon=":material/person_remove:"):
+                            almacen.borrar_usuario(sel)
+                            almacen.registrar(quien(), "Eliminó usuario", sel)
+                            st.rerun()
+
+
+def seccion_bitacora():
+    st.write("Registro de lo que hace cada persona del equipo en la plataforma (últimas 500 acciones).")
+    b = almacen.bitacora_df()
+    if b.empty:
+        st.info("Todavía no hay acciones registradas.")
+        return
+    b["momento"] = pd.to_datetime(b.momento, unit="s").dt.tz_localize("UTC").dt.tz_convert("America/Costa_Rica") \
+        .dt.strftime("%Y-%m-%d %H:%M")
+    f1, f2 = st.columns(2)
+    fu = f1.selectbox("Persona", ["Todas"] + sorted(b.usuario.dropna().unique()))
+    fa = f2.selectbox("Acción", ["Todas"] + sorted(b.accion.dropna().unique()))
+    if fu != "Todas":
+        b = b[b.usuario == fu]
+    if fa != "Todas":
+        b = b[b.accion == fa]
+    st.dataframe(b, hide_index=True, width="stretch", height=480,
+                 column_config={"momento": "Fecha y hora (Costa Rica)", "usuario": "Usuario", "accion": "Acción",
+                                "detalle": st.column_config.TextColumn("Detalle", width="large")})
+
+
 with tabs[7]:
-    if not autorizado():
+    if not (puede("editar") or puede("usuarios")):
         st.markdown("### Administración")
-        st.info("Escriba la contraseña de administración en la **barra lateral** (a la izquierda) para cargar "
-                "actas, editar el tesauro y reclasificar.", icon=":material/lock:")
+        u = usuario_actual()
+        if u:
+            st.info(f"Su cuenta (**{nombre_rol(u['rol'])}**) no tiene acceso a esta sección. "
+                    "Pídale a un Administrador que revise su rol.", icon=":material/lock:")
+        else:
+            st.info("Inicie sesión con su **usuario y contraseña** en la barra lateral (a la izquierda) para cargar "
+                    "actas, editar el tesauro y administrar la plataforma.", icon=":material/lock:")
     else:
-        sub = st.tabs(["Cargar actas", "Actas cargadas", "Tesauro", "Reclasificar"])
+        nombres = ["Cargar actas", "Actas cargadas", "Tesauro", "Reclasificar"]
+        if puede("usuarios"):
+            nombres += ["Usuarios", "Bitácora"]
+        sub = st.tabs(nombres)
         with sub[0]:
             seccion_cargar()
         with sub[1]:
@@ -873,6 +1083,11 @@ with tabs[7]:
             seccion_tesauro()
         with sub[3]:
             seccion_reclasificar()
+        if puede("usuarios"):
+            with sub[4]:
+                seccion_usuarios()
+            with sub[5]:
+                seccion_bitacora()
 
 st.markdown('<div class="pie">Una herramienta de <b>Cívica</b> · civicacr.com · Los acuerdos se extraen con IA: '
             'verifique la información con el acta original.</div>', unsafe_allow_html=True)

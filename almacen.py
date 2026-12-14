@@ -27,9 +27,15 @@ ESQUEMA = [
     "CREATE INDEX IF NOT EXISTS idx_acuerdos_canton ON acuerdos(canton)",
     "CREATE INDEX IF NOT EXISTS idx_acuerdos_acta ON acuerdos(acta_id)",
     "CREATE TABLE IF NOT EXISTS config (clave TEXT PRIMARY KEY, valor TEXT)",
+    """CREATE TABLE IF NOT EXISTS usuarios (
+        usuario TEXT PRIMARY KEY, nombre TEXT, rol TEXT, hash TEXT, sal TEXT,
+        activo INTEGER DEFAULT 1, creado REAL, ultimo_ingreso REAL)""",
+    """CREATE TABLE IF NOT EXISTS bitacora (
+        id TEXT PRIMARY KEY, momento REAL, usuario TEXT, accion TEXT, detalle TEXT)""",
 ]
 # Columnas agregadas en versiones posteriores (se crean solas si faltan)
-MIGRACIONES = ["ALTER TABLE acuerdos ADD COLUMN manual INTEGER DEFAULT 0"]
+MIGRACIONES = ["ALTER TABLE acuerdos ADD COLUMN manual INTEGER DEFAULT 0",
+               "ALTER TABLE actas ADD COLUMN subido_por TEXT"]
 
 
 def _url() -> str:
@@ -63,15 +69,17 @@ def es_nube() -> bool:
     return not _url().startswith("sqlite")
 
 
-def guardar_acta(archivo: str, resultado: dict) -> str:
+def guardar_acta(archivo: str, resultado: dict, subido_por: str = "") -> str:
     acta_id = uuid.uuid4().hex
     canton = resultado["canton"]
     prov = provincia_de(canton)
     with motor().begin() as con:
-        con.execute(text("""INSERT INTO actas (id, archivo, canton, provincia, sesion, fecha, n_acuerdos, creado)
-                            VALUES (:id, :archivo, :canton, :prov, :sesion, :fecha, :n, :creado)"""),
+        con.execute(text("""INSERT INTO actas (id, archivo, canton, provincia, sesion, fecha, n_acuerdos, creado,
+                            subido_por)
+                            VALUES (:id, :archivo, :canton, :prov, :sesion, :fecha, :n, :creado, :por)"""),
                     dict(id=acta_id, archivo=archivo, canton=canton, prov=prov, sesion=resultado["sesion"],
-                         fecha=resultado["fecha"], n=len(resultado["acuerdos"]), creado=time.time()))
+                         fecha=resultado["fecha"], n=len(resultado["acuerdos"]), creado=time.time(),
+                         por=subido_por))
         filas = [dict(id=uuid.uuid4().hex, acta_id=acta_id, canton=canton, prov=prov, fecha=resultado["fecha"],
                       sesion=resultado["sesion"], numero=a["numero"], titulo=a["titulo"], texto=a["texto"],
                       tema=a["tema"], subtema=a["subtema"], votacion=a["votacion"], firme=int(a["firme"]))
@@ -131,3 +139,90 @@ def guardar_config(clave: str, valor: str) -> None:
     with motor().begin() as con:
         con.execute(text("DELETE FROM config WHERE clave=:c"), dict(c=clave))
         con.execute(text("INSERT INTO config (clave, valor) VALUES (:c, :v)"), dict(c=clave, v=valor))
+
+
+# ---------- Usuarios y bitácora ----------
+import hashlib
+import hmac
+import secrets as _secrets
+
+ROLES = {"admin": "Administrador", "editor": "Editor"}
+
+
+def _hash(clave: str, sal: str) -> str:
+    return hashlib.pbkdf2_hmac("sha256", clave.encode("utf-8"), bytes.fromhex(sal), 200_000).hex()
+
+
+def usuarios_df() -> pd.DataFrame:
+    with motor().connect() as con:
+        return pd.read_sql_query(text("SELECT usuario, nombre, rol, activo, creado, ultimo_ingreso FROM usuarios "
+                                      "ORDER BY usuario"), con)
+
+
+def crear_usuario(usuario: str, nombre: str, rol: str, clave: str) -> None:
+    usuario = usuario.strip().lower()
+    if not usuario or len(clave) < 8 or rol not in ROLES:
+        raise ValueError("Usuario vacío, rol inválido o contraseña de menos de 8 caracteres.")
+    sal = _secrets.token_hex(16)
+    with motor().begin() as con:
+        if con.execute(text("SELECT 1 FROM usuarios WHERE usuario=:u"), dict(u=usuario)).fetchone():
+            raise ValueError(f"El usuario «{usuario}» ya existe.")
+        con.execute(text("""INSERT INTO usuarios (usuario, nombre, rol, hash, sal, activo, creado)
+                            VALUES (:u, :n, :r, :h, :s, 1, :c)"""),
+                    dict(u=usuario, n=nombre.strip(), r=rol, h=_hash(clave, sal), s=sal, c=time.time()))
+
+
+def verificar(usuario: str, clave: str):
+    """Devuelve {'usuario','nombre','rol'} si la contraseña es correcta y el usuario está activo."""
+    usuario = usuario.strip().lower()
+    with motor().connect() as con:
+        fila = con.execute(text("SELECT usuario, nombre, rol, hash, sal, activo FROM usuarios WHERE usuario=:u"),
+                           dict(u=usuario)).fetchone()
+    if not fila or not fila[5]:
+        return None
+    if not hmac.compare_digest(_hash(clave, fila[4]), fila[3]):
+        return None
+    with motor().begin() as con:
+        con.execute(text("UPDATE usuarios SET ultimo_ingreso=:t WHERE usuario=:u"), dict(t=time.time(), u=usuario))
+    return {"usuario": fila[0], "nombre": fila[1] or fila[0], "rol": fila[2]}
+
+
+def actualizar_usuario(usuario: str, rol: str | None = None, activo: bool | None = None,
+                       nombre: str | None = None) -> None:
+    with motor().begin() as con:
+        if rol is not None:
+            con.execute(text("UPDATE usuarios SET rol=:r WHERE usuario=:u"), dict(r=rol, u=usuario))
+        if activo is not None:
+            con.execute(text("UPDATE usuarios SET activo=:a WHERE usuario=:u"), dict(a=int(activo), u=usuario))
+        if nombre is not None:
+            con.execute(text("UPDATE usuarios SET nombre=:n WHERE usuario=:u"), dict(n=nombre, u=usuario))
+
+
+def cambiar_clave(usuario: str, clave: str) -> None:
+    if len(clave) < 8:
+        raise ValueError("La contraseña debe tener al menos 8 caracteres.")
+    sal = _secrets.token_hex(16)
+    with motor().begin() as con:
+        con.execute(text("UPDATE usuarios SET hash=:h, sal=:s WHERE usuario=:u"),
+                    dict(h=_hash(clave, sal), s=sal, u=usuario))
+
+
+def borrar_usuario(usuario: str) -> None:
+    with motor().begin() as con:
+        con.execute(text("DELETE FROM usuarios WHERE usuario=:u"), dict(u=usuario))
+
+
+def registrar(usuario: str, accion: str, detalle: str = "") -> None:
+    """Anota una acción en la bitácora. Nunca detiene la aplicación si falla."""
+    try:
+        with motor().begin() as con:
+            con.execute(text("INSERT INTO bitacora (id, momento, usuario, accion, detalle) VALUES (:i, :m, :u, :a, :d)"),
+                        dict(i=uuid.uuid4().hex, m=time.time(), u=usuario, a=accion, d=str(detalle)[:500]))
+    except Exception:
+        pass
+
+
+def bitacora_df(limite: int = 500) -> pd.DataFrame:
+    with motor().connect() as con:
+        return pd.read_sql_query(text(f"SELECT momento, usuario, accion, detalle FROM bitacora "
+                                      f"ORDER BY momento DESC LIMIT {int(limite)}"), con)
