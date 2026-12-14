@@ -28,6 +28,8 @@ ESQUEMA = [
     "CREATE INDEX IF NOT EXISTS idx_acuerdos_acta ON acuerdos(acta_id)",
     "CREATE TABLE IF NOT EXISTS config (clave TEXT PRIMARY KEY, valor TEXT)",
 ]
+# Columnas agregadas en versiones posteriores (se crean solas si faltan)
+MIGRACIONES = ["ALTER TABLE acuerdos ADD COLUMN manual INTEGER DEFAULT 0"]
 
 
 def _url() -> str:
@@ -48,6 +50,12 @@ def motor():
     with eng.begin() as con:
         for sql in ESQUEMA:
             con.execute(text(sql))
+    for sql in MIGRACIONES:  # si la columna ya existe, la base de datos da error y se ignora
+        try:
+            with eng.begin() as con:
+                con.execute(text(sql))
+        except Exception:
+            pass
     return eng
 
 
@@ -82,6 +90,7 @@ def acuerdos_df() -> pd.DataFrame:
     for col in ("fecha", "sesion", "numero", "titulo", "texto", "tema", "subtema", "votacion", "canton", "provincia"):
         df[col] = df[col].fillna("").astype(str)
     df["firme"] = df["firme"].fillna(0).astype(int).astype(bool)
+    df["manual"] = df["manual"].fillna(0).astype(int).astype(bool) if "manual" in df else False
     return df
 
 
@@ -91,9 +100,19 @@ def actas_df() -> pd.DataFrame:
 
 
 def cambiar_tema(acuerdo_id: str, tema: str, subtema: str) -> None:
+    """Corrección hecha a mano por una persona: queda marcada como manual."""
     with motor().begin() as con:
-        con.execute(text("UPDATE acuerdos SET tema=:t, subtema=:s WHERE id=:id"),
+        con.execute(text("UPDATE acuerdos SET tema=:t, subtema=:s, manual=1 WHERE id=:id"),
                     dict(t=tema, s=subtema, id=acuerdo_id))
+
+
+def reclasificar(cambios: list[tuple[str, str, str]]) -> None:
+    """Guarda temas asignados por la IA: lista de (id, tema, subtema)."""
+    if not cambios:
+        return
+    with motor().begin() as con:
+        con.execute(text("UPDATE acuerdos SET tema=:t, subtema=:s, manual=0 WHERE id=:id"),
+                    [dict(id=i, t=t, s=s) for i, t, s in cambios])
 
 
 def borrar_acta(acta_id: str) -> None:

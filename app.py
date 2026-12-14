@@ -24,7 +24,7 @@ import almacen
 import extractor
 import ia
 import tesauro as tz
-from cantones import CANTONES, PROVINCIAS, norm
+from cantones import CANTONES, PROVINCIAS, norm, provincia_de
 
 BASE = Path(__file__).parent
 RUTA_TESAURO = BASE / "tesauro.txt"
@@ -151,6 +151,60 @@ def seccion_tesauro():
                 for t in subs:
                     st.markdown(f"**{t.subtema or '(general)'}** — {', '.join(t.sinonimos)}")
 
+    seccion_reclasificar()
+
+
+def seccion_reclasificar():
+    st.divider()
+    st.subheader("Reclasificar acuerdos ya guardados")
+    st.write("Cuando cambie el tesauro, los acuerdos que ya estaban guardados no cambian solos. "
+             "Aquí la IA los vuelve a clasificar con el tesauro **guardado** actual, usando el título y el "
+             "texto que ya están en la base de datos (no vuelve a leer los PDF).")
+    df = almacen.acuerdos_df()
+    if df.empty:
+        st.info("Todavía no hay acuerdos guardados.")
+        return
+    if not terminos:
+        st.warning("Guarde primero un tesauro.")
+        return
+    c1, c2 = st.columns(2)
+    alcance = c1.radio("¿Qué acuerdos quiere reclasificar?",
+                       ["Solo los «Sin clasificar»", "Los de un tema específico", "Todos"])
+    if alcance == "Los de un tema específico":
+        tema_sel = c1.selectbox("Tema", sorted(df.tema.unique(), key=norm))
+        sel = df[df.tema == tema_sel]
+    elif alcance == "Todos":
+        sel = df
+    else:
+        sel = df[df.tema == tz.SIN_CLASIFICAR]
+    respetar = c2.checkbox("Respetar los que corregí a mano", value=True,
+                           help="Los acuerdos cuyo tema usted cambió en la tabla del Tablero no se tocan.")
+    if respetar:
+        sel = sel[~sel.manual]
+    lotes = -(-len(sel) // 25)
+    c2.metric("Acuerdos a reclasificar", len(sel))
+    c2.caption(f"Se harán unas {lotes} consultas a la IA." if len(sel) else "")
+
+    if st.button("Reclasificar ahora", type="primary", disabled=sel.empty):
+        barra = st.progress(0.0, text="Empezando…")
+        try:
+            cambios = extractor.reclasificar(
+                sel[["id", "titulo", "texto"]].to_dict("records"), terminos,
+                lambda msg, p: barra.progress(min(p, 1.0), text=msg))
+            antes = dict(zip(sel.id, zip(sel.tema, sel.subtema)))
+            distintos = [c for c in cambios if antes.get(c[0]) != (c[1], c[2])]
+            almacen.reclasificar(cambios)
+            barra.progress(1.0, text="Listo")
+            st.success(f"Se revisaron {len(cambios)} acuerdos; {len(distintos)} cambiaron de tema.")
+            if distintos:
+                titulos = dict(zip(sel.id, sel.titulo))
+                st.dataframe(pd.DataFrame(
+                    [{"Acuerdo": titulos[i], "Antes": " > ".join(x for x in antes[i] if x),
+                      "Ahora": " > ".join(x for x in (t, s) if x)} for i, t, s in distintos]),
+                    hide_index=True, width="stretch")
+        except ia.ErrorIA as e:
+            st.error(str(e))
+
 
 with tab_cargar:
     st.subheader("Cargar actas")
@@ -164,25 +218,62 @@ with tab_tesauro:
 
 
 # ------------------------------------------------------------------ Tablero
-def mapa(df_cant: pd.DataFrame):
-    """Mapa coroplético si existe datos/cantones.geojson (por ejemplo, descargado del SNIT)."""
-    if not RUTA_GEOJSON.exists():
-        st.info("Para ver el mapa, guarde los límites cantonales como `datos/cantones.geojson` "
-                "(se pueden descargar del SNIT y convertir con QGIS).")
-        return
-    geo = json.loads(RUTA_GEOJSON.read_text(encoding="utf-8"))
-    props = geo["features"][0]["properties"].keys()
-    nombres = {norm(c) for c in CANTONES}
-    # Busca automáticamente la propiedad que trae el nombre del cantón
+RUTA_GEO_INCLUIDO = BASE / "cantones_cr.geojson"
+
+
+@st.cache_data
+def geo_cantones():
+    """Límites cantonales. Si existe datos/cantones.geojson (por ejemplo, del SNIT) se usa ese;
+    si no, el archivo incluido (Who's On First, CC BY 4.0)."""
+    ruta = RUTA_GEOJSON if RUTA_GEOJSON.exists() else RUTA_GEO_INCLUIDO
+    geo = json.loads(ruta.read_text(encoding="utf-8"))
+    nombres = {norm(c): c for c in CANTONES}
+    props = list(geo["features"][0]["properties"].keys())
     prop = max(props, key=lambda p: sum(norm(f["properties"].get(p)) in nombres for f in geo["features"]))
     for f in geo["features"]:
-        f["id"] = norm(f["properties"].get(prop))
-    d = df_cant.assign(clave=df_cant["canton"].map(norm))
-    fig = px.choropleth(d, geojson=geo, locations="clave", color="acuerdos", hover_name="canton",
-                        color_continuous_scale=ESCALA)
+        f["id"] = nombres.get(norm(f["properties"].get(prop)), f["properties"].get(prop))
+    return geo
+
+
+def mapa(A: pd.DataFrame):
+    geo = geo_cantones()
+    con_mapa = {f["id"] for f in geo["features"]}
+    modo = st.radio("Colorear por", ["Cantidad de acuerdos", "Tema más frecuente"], horizontal=True,
+                    label_visibility="collapsed")
+    conteo = A.groupby("canton").size()
+    principal = A.groupby("canton").tema.agg(lambda x: x.value_counts().index[0]) if len(A) else pd.Series(dtype=str)
+    d = pd.DataFrame({"canton": sorted(con_mapa)})
+    d["provincia"] = d.canton.map(lambda c: provincia_de(c))
+    d["acuerdos"] = d.canton.map(conteo).fillna(0).astype(int)
+    d["tema principal"] = d.canton.map(principal).fillna("Sin acuerdos")
+
+    if modo == "Cantidad de acuerdos":
+        fig = px.choropleth(d, geojson=geo, locations="canton", color="acuerdos",
+                            hover_name="canton", hover_data={"canton": False, "provincia": True,
+                                                             "acuerdos": True, "tema principal": True},
+                            color_continuous_scale=[[0, "#f3f1e6"], [0.0001, "#f4b6d3"], [1, MAGENTA]])
+        fig.update_coloraxes(colorbar_title="Acuerdos")
+    else:
+        temas = [t for t in d["tema principal"].unique() if t != "Sin acuerdos"]
+        colores = dict(zip(temas, px.colors.qualitative.Safe * 3))
+        colores["Sin acuerdos"] = "#f3f1e6"
+        fig = px.choropleth(d, geojson=geo, locations="canton", color="tema principal",
+                            color_discrete_map=colores, hover_name="canton",
+                            hover_data={"canton": False, "provincia": True, "acuerdos": True,
+                                        "tema principal": True})
+        fig.update_layout(legend_title_text="Tema más frecuente")
+    fig.update_traces(marker_line_color="white", marker_line_width=0.6)
     fig.update_geos(fitbounds="locations", visible=False)
-    fig.update_layout(margin=dict(l=0, r=0, t=0, b=0), height=460)
+    fig.update_layout(height=560, margin=dict(l=0, r=0, t=0, b=0), paper_bgcolor="rgba(0,0,0,0)")
     st.plotly_chart(fig, width="stretch")
+
+    con = int((d.acuerdos > 0).sum())
+    st.caption(f"{con} de {len(d)} cantones con acuerdos en la selección actual. "
+               "Límites cantonales: Who's On First / Mesoshapes (CC BY 4.0).")
+    faltan = sorted(set(A.canton) - con_mapa)
+    if faltan:
+        st.caption("Sin límite en el mapa (cantones creados recientemente o sin cantón): " + ", ".join(faltan) +
+                   ". Puede agregar los límites oficiales del SNIT como datos/cantones.geojson.")
 
 
 with tab_tablero:
@@ -219,6 +310,10 @@ with tab_tablero:
     k4.metric("En firme", f"{round(100 * A.firme.mean()) if len(A) else 0}%")
     k5.metric("Tema más frecuente", A.tema.mode().iat[0] if len(A) else "—")
 
+    st.markdown("### Mapa: ¿dónde se han tomado estos acuerdos?")
+    st.caption("Responde a los filtros de arriba: por ejemplo, escoja un tema para ver en qué cantones se ha decidido sobre él.")
+    mapa(A)
+
     # Mapa de calor cantón × tema (respeta provincia y año, para comparar)
     H = base if anio == "Todos" else base[base.anio == anio]
     st.markdown("### Mapa de calor: acuerdos por cantón y tema")
@@ -252,9 +347,6 @@ with tab_tablero:
     fig = px.bar(m, x="mes", y="acuerdos", color="tema", color_discrete_sequence=px.colors.qualitative.Safe)
     fig.update_layout(height=340, margin=dict(l=0, r=0, t=10, b=0), xaxis_title=None, legend_title=None)
     st.plotly_chart(fig, width="stretch")
-
-    st.markdown("### Mapa por cantón")
-    mapa(A.groupby("canton").size().reset_index(name="acuerdos"))
 
     # Análisis escrito por la IA
     st.markdown("### Análisis con IA")

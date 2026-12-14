@@ -85,7 +85,15 @@ Se abre en el navegador en http://localhost:8501.
 2. **Cargar actas.** Suba uno o varios archivos. El cantón se detecta solo, o lo puede escoger usted.
 3. **Tablero.** Filtre, compare y pida el análisis con IA. Si un tema quedó mal asignado, corríjalo en la tabla y pulse "Guardar cambios".
 
-### Mapa geográfico (opcional)
+### Mapa por cantón
+
+El proyecto incluye `cantones_cr.geojson`, con los límites de 81 cantones (fuente: Who's On First / Mesoshapes, licencia CC BY 4.0). No incluye los tres cantones más nuevos: Monteverde, Puerto Jiménez y Río Cuarto. Para usar los límites oficiales completos, siga las instrucciones de abajo.
+
+### Reclasificar
+
+En la pestaña Tesauro, la sección **Reclasificar acuerdos ya guardados** vuelve a clasificar con el tesauro actual. Puede escoger todos los acuerdos, solo los "Sin clasificar" o solo los de un tema. Los acuerdos que usted corrigió a mano se respetan.
+
+### Límites oficiales (opcional)
 
 Para ver el mapa, guarde los límites cantonales de Costa Rica como `datos/cantones.geojson`. Se pueden descargar del SNIT (https://www.snitcr.go.cr) y convertir a GeoJSON con QGIS. La aplicación detecta sola qué campo del archivo trae el nombre del cantón.
 
@@ -118,6 +126,7 @@ tesauro.py      lectura y validación del tesauro
 tesauro.txt     su tesauro
 almacen.py      base de datos (PostgreSQL en la nube o SQLite local)
 cantones.py     provincias y cantones de Costa Rica
+cantones_cr.geojson  límites cantonales para el mapa
 packages.txt    programas del sistema para la nube (Tesseract)
 ```
 
