@@ -38,32 +38,51 @@ TEXTO DEL ACTA:
 
 # ---------- 1. Texto ----------
 
-def _ocr_pagina(pagina) -> str:
-    """OCR con Tesseract para páginas escaneadas (requiere tesseract-ocr y el idioma spa)."""
+def _tesseract(pagina):
+    """OCR local con Tesseract. Devuelve None si Tesseract no está instalado."""
     try:
         import pytesseract
         from PIL import Image
-    except ImportError:
-        return ""
-    pix = pagina.get_pixmap(dpi=220)
-    img = Image.open(io.BytesIO(pix.tobytes("png")))
-    try:
-        return pytesseract.image_to_string(img, lang="spa")
-    except pytesseract.TesseractError:
-        return pytesseract.image_to_string(img)
+        pix = pagina.get_pixmap(dpi=220)
+        img = Image.open(io.BytesIO(pix.tobytes("png")))
+        try:
+            return pytesseract.image_to_string(img, lang="spa")
+        except pytesseract.TesseractError:  # falta el idioma español: usa el predeterminado
+            return pytesseract.image_to_string(img)
+    except Exception:  # ImportError, TesseractNotFoundError, etc.
+        return None
 
 
 def texto_pdf(datos: bytes, avance=None) -> str:
+    """Lee el texto de cada página. Las páginas escaneadas se pasan por OCR:
+    primero Tesseract; si no está instalado, la IA lee las imágenes (de 4 en 4)."""
+    avance = avance or (lambda msg, p: None)
     doc = fitz.open(stream=datos, filetype="pdf")
-    partes = []
-    for i, pagina in enumerate(doc, start=1):
+    n = doc.page_count
+    textos, escaneadas = [""] * n, []
+    hay_tesseract = True
+    for i, pagina in enumerate(doc):
         t = pagina.get_text()
         if len(t.strip()) < 80:  # página escaneada: sin capa de texto
-            t = _ocr_pagina(pagina)
-        partes.append(t)
-        if avance:
-            avance(f"Leyendo página {i} de {doc.page_count}", 0.3 * i / doc.page_count)
-    return "\n\n".join(partes)
+            ocr = _tesseract(pagina) if hay_tesseract else None
+            if ocr is None:
+                hay_tesseract = False
+                escaneadas.append(i)
+                t = ""
+            else:
+                t = ocr
+        textos[i] = t
+        avance(f"Leyendo página {i + 1} de {n}", 0.15 * (i + 1) / n)
+
+    LOTE = 4
+    for k in range(0, len(escaneadas), LOTE):
+        grupo = escaneadas[k:k + LOTE]
+        avance(f"Leyendo páginas escaneadas con IA ({k + len(grupo)} de {len(escaneadas)})",
+               0.15 + 0.2 * (k + len(grupo)) / len(escaneadas))
+        imagenes = [doc[i].get_pixmap(dpi=150).tobytes("jpeg", jpg_quality=70) for i in grupo]
+        leido = ia.leer_imagenes(imagenes)
+        textos[grupo[0]] = leido  # el texto del grupo queda junto, en orden
+    return "\n\n".join(textos)
 
 
 def texto_docx(datos: bytes) -> str:
