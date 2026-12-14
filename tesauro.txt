@@ -1,0 +1,17 @@
+# Tesauro de ejemplo: reemplácelo por el suyo.
+# Formato: Tema > Subtema | sinónimo; sinónimo
+Infraestructura vial > Caminos y calles | asfaltado; bacheo; lastre; carretera; aceras; cordón y caño
+Infraestructura vial > Puentes y alcantarillas | puente; alcantarilla; paso de agua; vado
+Ambiente > Residuos sólidos | basura; recolección; reciclaje; relleno sanitario; residuos
+Ambiente > Recurso hídrico | agua potable; acueducto; nacientes; ASADA; pozo
+Ambiente > Áreas verdes | parque; arborización; zona protegida
+Planificación urbana > Permisos y uso de suelo | licencia de construcción; uso de suelo; visado; fraccionamiento
+Planificación urbana > Plan regulador | zonificación; plan regulador; reglamento de desarrollo
+Hacienda municipal > Presupuesto | presupuesto ordinario; presupuesto extraordinario; modificación presupuestaria; liquidación
+Hacienda municipal > Tributos y patentes | patente; licencia de licores; bienes inmuebles; tasas; morosidad
+Contratación > Compras y licitaciones | contratación; adjudicación; licitación; SICOP; compra directa
+Social > Ayudas y becas | beca; ayuda temporal; emergencia; vivienda
+Social > Cultura y deporte | festival; comité cantonal de deportes; cultura; fiestas
+Seguridad > Policía y seguridad | policía municipal; cámaras; seguridad ciudadana
+Gestión interna > Nombramientos y comisiones | nombramiento; comisión; juramentación; junta de educación
+Gestión interna > Convenios y reglamentos | convenio; reglamento; cooperación interinstitucional
