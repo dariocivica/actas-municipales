@@ -2599,9 +2599,37 @@ def panel_asignaciones(asig: dict):
             st.caption("Cantones por persona: " + " · ".join(f"**{n}** {c}" for n, c in conteo.items()))
 
 
+MESES_ES_LARGO = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
+                  "septiembre", "octubre", "noviembre", "diciembre"]
+MESES_CORTOS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
+
+
+def _leer_numeracion() -> dict:
+    try:
+        return json.loads(almacen.leer_config("numeracion") or "{}")
+    except (ValueError, TypeError):
+        return {}
+
+
+def _semanas_del_anio(anio: str) -> list:
+    """[(clave «AAAA-Sss», lunes como fecha)] de todas las semanas que empiezan en ese año."""
+    import datetime as _dt
+    d = _dt.date(int(anio), 1, 1)
+    d -= _dt.timedelta(days=d.weekday())
+    out = []
+    while d.year <= int(anio):
+        if (d + _dt.timedelta(days=6)).year >= int(anio):
+            a, w, _ = d.isocalendar()
+            out.append((f"{a}-S{w:02d}", d))
+        d += _dt.timedelta(days=7)
+    return out
+
+
 def seccion_calendario():
-    st.write("Cada fila es un cantón y cada columna un número de sesión. Se actualiza solo: cuando se sube un acta, "
-             "su cuadro se pone verde. **Toque un cuadro** para ver el detalle o marcarlo como solicitado o sin sesión.")
+    import datetime as _dt
+    st.write("Cada fila es un cantón. Las **ordinarias** se ordenan **por semana** y las **extraordinarias por mes**, "
+             "así todos los cantones quedan alineados aunque numeren distinto. Cada cuadro muestra el **número real** "
+             "de la sesión. Se actualiza solo al subir un acta. **Toque un cuadro** para ver el detalle o marcarlo.")
     if actas_todas.empty:
         st.info("Todavía no hay actas cargadas.")
         return
@@ -2611,110 +2639,153 @@ def seccion_calendario():
     anio = f1.selectbox("Año", anios, key="cal_anio")
     tipo = f2.segmented_control("Sesiones", ["Ordinaria", "Extraordinaria"], default="Ordinaria", key="cal_tipo",
                                 format_func=lambda t: t + "s") or "Ordinaria"
-    provs = ["Todas"] + [p for p in PROVINCIAS]
-    prov = f3.selectbox("Provincia", provs, key="cal_prov")
+    prov = f3.selectbox("Provincia", ["Todas"] + list(PROVINCIAS), key="cal_prov")
     todos = f4.toggle("Incluir cantones sin actas", value=False, key="cal_todos")
 
     asig = _leer_asignaciones()
+    numeracion_m = _leer_numeracion()
     if puede("usuarios"):
         panel_asignaciones(asig)
     yo = quien()
     mios_hay = any(v == yo for v in asig.values())
     solo_mios = st.toggle("Solo mis cantones", value=mios_hay and not puede("usuarios"), key="cal_mios",
-                          disabled=not mios_hay,
-                          help=None if mios_hay else "Todavía no tiene cantones asignados.")
-    nombres_u = {}
+                          disabled=not mios_hay, help=None if mios_hay else "Todavía no tiene cantones asignados.")
     try:
-        U = almacen.usuarios_df()
-        nombres_u = {r.usuario: (r.nombre or r.usuario).split()[0] for r in U.itertuples()}
+        nombres_u = {r.usuario: (r.nombre or r.usuario).split()[0] for r in almacen.usuarios_df().itertuples()}
     except Exception:
-        pass
+        nombres_u = {}
     solicitadas = _leer_solicitadas()
-    Y = prep[(prep.anio_s == anio)]
-    T = Y[(Y.tipo == tipo) & Y.num.notna()]
-    cantones_y = sorted(Y.canton.unique(), key=norm)
-    filas_c = sorted(set(cantones_y) | (set(CANTONES) if todos else set()), key=norm)
+
+    # Actas del año. Las de tipo desconocido cuentan como ordinarias.
+    Y = prep[prep.anio_s == anio].copy()
+    Y["tipo_c"] = Y.tipo.replace("", "Ordinaria")
+    T = Y[Y.tipo_c == tipo]
+    filas_c = sorted(set(Y.canton) | (set(CANTONES) if todos else set()), key=norm)
     if prov != "Todas":
         filas_c = [c for c in filas_c if provincia_de(c) == prov]
     if solo_mios:
-        filas_c = [c for c in filas_c if asig.get(c) == yo]
-        filas_c = sorted(set(filas_c) | {c for c, u in asig.items() if u == yo and
-                                         (prov == "Todas" or provincia_de(c) == prov)}, key=norm)
+        filas_c = sorted({c for c in filas_c if asig.get(c) == yo} |
+                         {c for c, u in asig.items() if u == yo and (prov == "Todas" or provincia_de(c) == prov)},
+                         key=norm)
     if not filas_c:
         st.info("No hay cantones con estos filtros.")
         return
-    n_max = int(T.num.max()) if len(T) else 0
-    # columnas extra si hay marcas manuales más allá del último número subido
-    for k in list(solicitadas) + list(IGNORADOS):
-        partes = k.split("|")
-        if len(partes) == 4 and partes[1] == tipo and partes[2] == anio and partes[3].isdigit():
-            n_max = max(n_max, int(partes[3]))
-    n_max = max(n_max, 1)
-    columnas = [str(n) for n in range(1, n_max + 1)]
 
-    estados, filas_vista, resumen = {}, [], []
+    hoy = _dt.date.today()
+    if tipo == "Ordinaria":
+        semanas = _semanas_del_anio(anio)
+        columnas = [k for k, _ in semanas]
+        etiqueta = {k: f"{d.day} {MESES_CORTOS[d.month - 1]}" for k, d in semanas}
+        lunes = dict(semanas)
+        lunes_actual = hoy - _dt.timedelta(days=hoy.weekday())
+    else:
+        columnas = [f"{anio}-{m:02d}" for m in range(1, 13)]
+        etiqueta = {c: MESES_CORTOS[int(c[-2:]) - 1] for c in columnas}
+
+    estados, texto_celda, filas_vista = {}, {}, []
+    tot_sub = tot_esp = 0
     for c in filas_c:
         Tc = T[T.canton == c]
-        nums = set(int(x) for x in Tc.num)
-        rango = set(control.rango_esperado(nums))
-        fila, sub, esp = {"Cantón": c}, 0, 0
-        for n in range(1, n_max + 1):
-            k = control.clave_numero(c, tipo, anio, n)
-            if n in nums:
-                ids = Tc[Tc.num == n].id
-                e = "subida" if any(ESTADO_ACTA.get(i) != "borrador" for i in ids) else "revision"
+        nums = sorted(int(x) for x in Tc.num.dropna())
+        tipo_num = numeracion_m.get(c) or ("anual" if nums and nums[0] <= 3 else ("continua" if nums else "—"))
+        fila = {"Cantón": c, "Numeración": {"anual": "Reinicia cada año", "continua": "Continua"}.get(tipo_num, "—")}
+        con_fecha = Tc[Tc.semana.notna()]
+        if tipo == "Ordinaria":
+            grupo = {k: g for k, g in con_fecha.groupby("semana")}
+            semanas_c = sorted(grupo)
+            inicio = columnas[0] if tipo_num == "anual" else (semanas_c[0] if semanas_c else None)
+        else:
+            con_fecha = con_fecha.assign(mes=con_fecha.fecha.str[:7])
+            grupo = {k: g for k, g in con_fecha.groupby("mes")}
+        sub = esp = 0
+        for col in columnas:
+            g = grupo.get(col)
+            k = control.clave_semana(c, col) if tipo == "Ordinaria" else f"{c}|ext|{col}"
+            if g is not None and len(g):
+                e = "subida" if any(ESTADO_ACTA.get(i) != "borrador" for i in g.id) else "revision"
+                ns = [str(int(x)) for x in sorted(g.num.dropna())]
+                txt = "·".join(ns) if ns else "✓"
             elif k in IGNORADOS:
-                e = "no_existe"
+                e, txt = "no_existe", "—"
             elif k in solicitadas:
-                e = "solicitada"
-            elif n in rango:
-                e = "falta"
+                e, txt = "solicitada", "✉"
+            elif (tipo == "Ordinaria" and inicio and col >= inicio and lunes[col] < lunes_actual):
+                e, txt = "falta", "!"
             else:
-                e = "sin_datos"
-            estados[(c, str(n))] = e
-            fila[str(n)] = ESTADOS_CAL[e][0]
-            if e in ("subida", "revision"):
-                sub += 1
-            if e in ("subida", "revision", "falta", "solicitada"):
-                esp += 1
-        sin_num = int(((Y.canton == c) & Y.num.isna()).sum())
-        fila["Avance"] = f"{sub} de {esp}" if esp else "—"
+                e, txt = "sin_datos", ""
+            estados[(c, col)] = e
+            fila[col] = txt
+            sub += e in ("subida", "revision")
+            esp += e in ("subida", "revision", "falta", "solicitada")
+        # Números que se saltan (también avisa cuando las fechas no lo dejan ver)
+        huecos = [n for n in range(nums[0], nums[-1] + 1) if n not in set(nums)
+                  and control.clave_numero(c, tipo, anio, n) not in IGNORADOS] if nums else []
+        fila["Números faltantes"] = ", ".join(map(str, huecos[:8])) + ("…" if len(huecos) > 8 else "")
+        fila["Avance"] = f"{sub} de {esp}" if esp else (str(sub) if sub else "—")
+        fila["Sin fecha"] = int((Tc.semana.isna()).sum()) or ""
         fila["Responsable"] = nombres_u.get(asig.get(c, ""), asig.get(c, "")) or ""
-        fila["Sin número"] = sin_num or ""
+        tot_sub += sub
+        tot_esp += esp
         filas_vista.append(fila)
-        resumen.append((sub, esp))
     V = pd.DataFrame(filas_vista)
-    tot_sub, tot_esp = sum(a for a, _ in resumen), sum(b for _, b in resumen)
-    faltan = sum(1 for e in estados.values() if e == "falta")
-    pedidas = sum(1 for e in estados.values() if e == "solicitada")
-    st.progress(tot_sub / tot_esp if tot_esp else 0.0,
-                text=f"**{tot_sub} de {tot_esp}** {tipo.lower()}s de {anio} subidas · **{faltan + pedidas}** por subir"
-                     + (f" ({pedidas} ya solicitadas)" if pedidas else ""))
+    if tipo == "Ordinaria":
+        pend = sum(1 for e in estados.values() if e in ("falta", "solicitada"))
+        ped = sum(1 for e in estados.values() if e == "solicitada")
+        st.progress(tot_sub / tot_esp if tot_esp else 0.0,
+                    text=f"**{tot_sub} de {tot_esp}** semanas con su acta ordinaria · **{pend}** por subir"
+                         + (f" ({ped} ya solicitadas)" if ped else ""))
+    else:
+        st.caption(f"{plural(tot_sub, 'mes', 'meses')} con extraordinarias subidas en {anio}. Las extraordinarias no tienen día fijo: "
+                   "revise la columna «Números faltantes».")
     leyenda = "".join(f'<span><i style="background:{bg};color:{fg}">{sim}</i>{nom}</span>'
-                      for sim, bg, fg, nom in ESTADOS_CAL.values() if nom != "Sin datos todavía")
+                      for e_, (sim, bg, fg, nom) in ESTADOS_CAL.items() if e_ != "sin_datos"
+                      and (tipo == "Ordinaria" or e_ in ("subida", "revision")))
     st.markdown(f'<div class="cal-leyenda">{leyenda}</div>', unsafe_allow_html=True)
 
-    def pintar(col):
-        if col.name not in columnas:
-            return [""] * len(col)
-        # (la columna «Revisa» no se pinta)
-        return [f"background-color:{ESTADOS_CAL[estados[(c, col.name)]][1]};"
-                f"color:{ESTADOS_CAL[estados[(c, col.name)]][2]};text-align:center;font-weight:700"
-                for c in V["Cantón"]]
-    estilo = V.style.apply(pintar, axis=0)
+    def pintar(colv):
+        if colv.name not in columnas:
+            return [""] * len(colv)
+        return [f"background-color:{ESTADOS_CAL[estados[(c, colv.name)]][1]};"
+                f"color:{ESTADOS_CAL[estados[(c, colv.name)]][2]};font-weight:700" for c in V["Cantón"]]
     cfg = {"Cantón": st.column_config.TextColumn("Cantón", pinned=True, width="medium"),
-           "Avance": st.column_config.TextColumn("Avance", pinned=True, width="small"),
            "Responsable": st.column_config.TextColumn("Revisa", pinned=True, width="small"),
-           "Sin número": st.column_config.TextColumn("Sin n.º", width="small",
-                                                     help="Actas de este año cuyo número de sesión no se pudo leer. "
-                                                          "Corríjalo en «Control de actas».")}
-    for n in columnas:
-        cfg[n] = st.column_config.TextColumn(n, width=34)
-    evento_sel = st.dataframe(estilo, hide_index=True, width="stretch", height=min(36 * len(V) + 40, 640),
-                              column_order=["Cantón", "Responsable", "Avance"] + columnas + ["Sin número"],
-                              column_config=cfg,
-                              on_select="rerun", selection_mode="single-cell", key=f"cal_{anio}_{tipo}_{prov}_{todos}")
-    celdas = evento_sel.selection.get("cells", []) if evento_sel else []
+           "Avance": st.column_config.TextColumn("Avance", pinned=True, width="small"),
+           "Numeración": st.column_config.TextColumn("Numeración", width="small",
+                                                     help="Se deduce sola; un Administrador puede corregirla abajo."),
+           "Números faltantes": st.column_config.TextColumn("N.º faltantes", width="small",
+                                                            help="Números de sesión que se saltan entre las actas subidas."),
+           "Sin fecha": st.column_config.TextColumn("Sin fecha", width="small",
+                                                    help="Actas sin fecha legible: no se pueden ubicar en el calendario. "
+                                                         "Corríjalas en «Control de actas».")}
+    for col in columnas:
+        cfg[col] = st.column_config.TextColumn(etiqueta[col], width=54 if tipo == "Ordinaria" else 80)
+    sel = st.dataframe(V.style.apply(pintar, axis=0), hide_index=True, width="stretch",
+                       height=min(36 * len(V) + 40, 640),
+                       column_order=["Cantón", "Responsable", "Avance"] + columnas +
+                                    ["Números faltantes", "Numeración", "Sin fecha"],
+                       column_config=cfg, on_select="rerun", selection_mode="single-cell",
+                       key=f"cal_{anio}_{tipo}_{prov}_{todos}_{solo_mios}")
+
+    if puede("usuarios"):
+        with st.expander("Corregir el tipo de numeración de un cantón", icon=":material/format_list_numbered:"):
+            st.caption("«Reinicia cada año»: la Ordinaria 1 es la primera del año, y se revisa desde la primera semana. "
+                       "«Continua»: sigue la numeración del período (ej. 210), y se revisa desde la primera acta subida.")
+            n1, n2, n3 = st.columns([1.5, 1.5, 1], vertical_alignment="bottom")
+            cn = n1.selectbox("Cantón", filas_c, key="num_canton")
+            actual = numeracion_m.get(cn, "auto")
+            tn = n2.selectbox("Numeración", ["auto", "anual", "continua"], index=["auto", "anual", "continua"].index(actual),
+                              format_func={"auto": "Automática", "anual": "Reinicia cada año",
+                                           "continua": "Continua"}.get, key="num_tipo")
+            if n3.button("Guardar", key="num_guardar", width="stretch"):
+                nm = dict(numeracion_m)
+                if tn == "auto":
+                    nm.pop(cn, None)
+                else:
+                    nm[cn] = tn
+                almacen.guardar_config("numeracion", json.dumps(nm, ensure_ascii=False))
+                st.rerun()
+
+    celdas = sel.selection.get("cells", []) if sel else []
     if not celdas:
         st.caption("Toque un cuadro para ver su detalle o cambiarlo.")
         return
@@ -2722,20 +2793,29 @@ def seccion_calendario():
     if col not in columnas:
         return
     c = V.iloc[fila_i]["Cantón"]
-    n = int(col)
-    k = control.clave_numero(c, tipo, anio, n)
     e = estados[(c, col)]
+    if tipo == "Ordinaria":
+        k = control.clave_semana(c, col)
+        titulo_c = f"Semana del {fecha_palabras(lunes[col].isoformat())}"
+        Tsel = T[(T.canton == c) & (T.semana == col)]
+    else:
+        k = f"{c}|ext|{col}"
+        titulo_c = f"Extraordinarias de {MESES_ES_LARGO[int(col[-2:]) - 1]} {anio}"
+        Tsel = T[(T.canton == c) & (T.fecha.str[:7] == col)]
     with st.container(border=True, key="cal_detalle"):
         sim, bg, fg, nom = ESTADOS_CAL[e]
+        quien_rev = nombres_u.get(asig.get(c, ""), asig.get(c, ""))
         st.markdown(f'<div class="cal-cab"><i style="background:{bg};color:{fg}">{sim or "·"}</i>'
-                    f'<div><b>{esc(c)} · {tipo} {n}-{anio}</b><br><span>{nom}'
-                    f'{" · revisa " + esc(nombres_u.get(asig.get(c, ""), asig.get(c, ""))) if asig.get(c) else ""}'
-                    f'</span></div></div>',
-                    unsafe_allow_html=True)
-        if e in ("subida", "revision"):
-            for a in T[(T.canton == c) & (T.num == n)].itertuples():
-                st.markdown(f":material/description: **{esc(a.archivo)}** · {fecha_palabras(a.fecha) if a.fecha else 's. f.'}"
-                            f" · {'publicada' if ESTADO_ACTA.get(a.id) != 'borrador' else 'pendiente de revisión'}")
+                    f'<div><b>{esc(c)} · {titulo_c}</b><br><span>{nom}'
+                    f'{" · revisa " + esc(quien_rev) if quien_rev else ""}</span></div></div>', unsafe_allow_html=True)
+        if len(Tsel):
+            for a in Tsel.itertuples():
+                st.markdown(f":material/description: **{esc(a.sesion or 'Sesión')}** · "
+                            f"{fecha_palabras(a.fecha) if a.fecha else 's. f.'} · {esc(a.archivo)} · "
+                            f"{'publicada' if ESTADO_ACTA.get(a.id) != 'borrador' else 'pendiente de revisión'}")
+            return
+        if tipo != "Ordinaria":
+            st.caption("No hay extraordinarias subidas este mes.")
             return
         if e == "solicitada":
             d = solicitadas.get(k, {})
@@ -2747,12 +2827,12 @@ def seccion_calendario():
         b1, b2, b3 = st.columns(3)
         if b1.button("Marcar como solicitada", icon=":material/mail:", key=f"cal_sol_{k}", width="stretch"):
             _guardar_solicitada(k, nota.strip())
-            almacen.registrar(quien(), "Calendario: acta solicitada", f"{c} · {tipo} {n}-{anio}")
+            almacen.registrar(quien(), "Calendario: acta solicitada", f"{c} · {titulo_c}")
             st.rerun()
         if b2.button("No hubo sesión", icon=":material/event_busy:", key=f"cal_no_{k}", width="stretch"):
             _ignorar(k)
             _guardar_solicitada(k, None)
-            almacen.registrar(quien(), "Calendario: sin sesión", f"{c} · {tipo} {n}-{anio}")
+            almacen.registrar(quien(), "Calendario: sin sesión", f"{c} · {titulo_c}")
             st.rerun()
         if e in ("solicitada", "no_existe") and b3.button("Quitar marca", icon=":material/undo:", key=f"cal_q_{k}",
                                                           width="stretch"):
