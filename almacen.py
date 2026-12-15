@@ -184,6 +184,15 @@ def borrar_acuerdos(ids: list[str], acta_id: str) -> None:
         con.execute(text("UPDATE actas SET n_acuerdos=:n WHERE id=:a"), dict(n=n, a=acta_id))
 
 
+def cambiar_sesion(acta_id: str, sesion: str, fecha: str | None = None) -> None:
+    """Corrige el tipo y número de sesión (y la fecha, si se da) de un acta y de todo lo que depende de ella."""
+    with motor().begin() as con:
+        for tabla, col in (("actas", "id"), ("acuerdos", "acta_id"), ("asistencia", "acta_id")):
+            con.execute(text(f"UPDATE {tabla} SET sesion=:s WHERE {col}=:id"), dict(s=sesion, id=acta_id))
+            if fecha is not None:
+                con.execute(text(f"UPDATE {tabla} SET fecha=:f WHERE {col}=:id"), dict(f=fecha, id=acta_id))
+
+
 def cambiar_titulo(acuerdo_id: str, titulo: str) -> None:
     with motor().begin() as con:
         con.execute(text("UPDATE acuerdos SET titulo=:t WHERE id=:id"), dict(t=titulo, id=acuerdo_id))

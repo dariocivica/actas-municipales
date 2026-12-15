@@ -35,6 +35,7 @@ import ia
 import informe
 import tarjeta
 import compartir
+import control
 import tesauro as tz
 from cantones import CANTONES, PROVINCIAS, norm, provincia_de
 
@@ -75,19 +76,19 @@ st.markdown(f"""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap');
 html, body, .stApp, [class*="css"], button, input, textarea, select, .stMarkdown {{ font-family: 'Figtree', sans-serif; }}
-.block-container {{ padding-top: 6rem; max-width: 1280px; }}
+.block-container {{ padding-top: 4.6rem; max-width: 1280px; }}
 h1, h2, h3, h4 {{ font-family: 'Figtree', sans-serif; font-weight: 800 !important; color: {AZUL}; letter-spacing: -.01em; }}
 section[data-testid="stSidebar"] {{ background: {AIRE}; }}
 section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
 
-.hero {{ position: relative; overflow: hidden; background: {AZUL}; color: #fff; border-radius: 26px;
-        padding: 30px 38px 32px; margin: 0 0 18px; min-height: 170px; }}
-.hero h1 {{ color: #fff !important; font-size: clamp(28px, 4vw, 46px); line-height: 1.04; margin: 0 0 10px;
-           max-width: 15ch; padding: 0; }}
-.hero p {{ color: #D5E3EC; font-size: 17px; max-width: 54ch; margin: 0 0 16px; line-height: 1.5; }}
+.hero {{ position: relative; overflow: hidden; background: {AZUL}; color: #fff; border-radius: 24px;
+        padding: 22px 32px 22px; margin: 0 0 16px; min-height: 0; }}
+.hero h1 {{ color: #fff !important; font-size: clamp(24px, 2.8vw, 34px); line-height: 1.1; margin: 0 0 6px;
+           max-width: 30ch; padding: 0; }}
+.hero p {{ color: #D5E3EC; font-size: 16px; max-width: 60ch; margin: 0; line-height: 1.5; }}
 .hero .chip {{ display: inline-block; background: rgba(255,255,255,.12); color: #fff; border-radius: 999px;
               padding: 5px 12px; font-size: 13px; margin: 0 6px 6px 0; }}
-.hero svg {{ position: absolute; right: -10px; bottom: -6px; width: min(42%, 400px); height: auto; }}
+.hero svg {{ position: absolute; right: -10px; bottom: -6px; width: min(24%, 240px); height: auto; }}
 @media (max-width: 760px) {{ .hero svg {{ opacity: .35; width: 70%; }} }}
 
 .kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 14px; margin: 4px 0 20px; }}
@@ -130,6 +131,42 @@ section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
 .ficha .minimapa {{ flex: none; width: 210px; text-align: center; }}
 .ficha .minimapa svg {{ width: 100%; height: auto; display: block; }}
 .ficha .minimapa small {{ color: {GRIS_TEXTO}; font-size: 12px; }}
+/* Portada de Explorar: buscador único */
+.st-key-portada {{ background: {AZUL}; border-radius: 24px; padding: 24px 32px 18px; margin: 0 0 16px; }}
+.st-key-portada .etiqueta {{ font-size: 14px; font-weight: 700; color: #C9DBE6; text-align: center; }}
+.st-key-portada h1 {{ color: #fff !important; text-align: center; font-size: clamp(24px, 2.8vw, 34px);
+                     margin: 2px 0 8px; padding: 0; }}
+.st-key-portada [data-testid="stForm"] {{ max-width: 760px; margin: 0 auto; width: 100%; }}
+.st-key-portada input {{ border-radius: 999px !important; min-height: 48px; font-size: 16px; padding-left: 18px; }}
+.st-key-portada [data-testid="stTextInputRootElement"] {{ border-radius: 999px; border: 0; }}
+.st-key-portada [data-testid="stFormSubmitButton"] button {{ min-height: 48px; background: {NARANJA}; border: 0; }}
+.st-key-atajos {{ justify-content: center; }}
+.st-key-atajos p.ej {{ color: #C9DBE6; font-size: 13px; margin: 0; }}
+.st-key-atajos button {{ background: #2C6A8C !important; color: #fff !important; border: 0 !important;
+                        min-height: 30px; padding: 2px 14px; }}
+.st-key-atajos button p {{ font-size: 13px; }}
+.cifras-linea {{ text-align: center; color: #D5E3EC; font-size: 14px; margin-top: 6px; }}
+.cifras-linea b {{ color: #fff; font-size: 18px; }}
+.cifras-linea span {{ display: inline-block; margin: 0 12px; }}
+.st-key-caja_pregunta input {{ border-radius: 999px !important; min-height: 50px; font-size: 16px; padding-left: 18px; }}
+.st-key-caja_pregunta [data-testid="stTextInputRootElement"] {{ border-radius: 999px; }}
+.st-key-caja_pregunta [data-testid="stFormSubmitButton"] button {{ min-height: 50px; }}
+.st-key-ejemplos button {{ background: {AIRE}; border: 0; }}
+.st-key-ejemplos button p {{ font-size: 14px; }}
+.st-key-pie_equipo {{ justify-content: center; margin-top: -6px; }}
+.st-key-nav_movil {{ display: none !important; }}
+.paso-card {{ background: {AIRE}; border-radius: 18px; padding: 16px 18px; height: 100%; }}
+.paso-card b {{ display: block; color: {AZUL}; font-size: 16px; margin: 6px 0 4px; }}
+.paso-card span {{ color: #3D5A6E; font-size: 14px; line-height: 1.5; }}
+.paso-card .num {{ width: 30px; height: 30px; border-radius: 50%; color: #fff; display: grid; place-items: center;
+                  font-weight: 800; font-size: 14px; }}
+.ctl-tira {{ display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 10px; }}
+.ctl-tira span {{ min-width: 30px; height: 26px; border-radius: 6px; display: grid; place-items: center;
+                 font-size: 12px; font-weight: 700; color: #fff; padding: 0 4px; }}
+.ctl-sem {{ display: flex; flex-wrap: wrap; gap: 3px; margin: 4px 0 8px; }}
+.ctl-sem span {{ width: 18px; height: 18px; border-radius: 4px; }}
+.ctl-leyenda {{ display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: {GRIS_TEXTO}; }}
+.ctl-leyenda i {{ display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; }}
 .asis-frase {{ font-size: 17px; line-height: 1.5; color: {AZUL}; margin: 2px 0 10px; }}
 .asis-leyenda {{ display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: {GRIS_TEXTO}; margin-bottom: 4px; }}
 .asis-leyenda i {{ display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 5px;
@@ -197,7 +234,7 @@ section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
 }}
 /* Teléfonos */
 @media (max-width: 640px) {{
-  .block-container {{ padding: 5.6rem 0.9rem 2rem !important; }}
+  .block-container {{ padding: 4.2rem 0.9rem 6rem !important; }}
   .hero {{ border-radius: 20px; padding: 22px 20px 24px; min-height: 0; margin-bottom: 12px; }}
   .hero h1 {{ font-size: 28px; max-width: none; }}
   .hero p {{ font-size: 15px; margin-bottom: 12px; }}
@@ -227,6 +264,17 @@ section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
   .asis-fila {{ grid-template-columns: 34px minmax(0, 1fr) 54px; row-gap: 6px; }}
   .asis-barra {{ grid-column: 2 / 4; grid-row: 2; }}
   .asis-frase {{ font-size: 16px; }}
+  .st-key-portada {{ padding: 18px 14px 14px; border-radius: 20px; }}
+  .cifras-linea span {{ margin: 0 6px; }}
+  .paso-card {{ margin-bottom: 8px; }}
+  .st-key-nav_movil {{ display: flex !important; position: fixed; left: 0; right: 0; bottom: 0; z-index: 999990;
+                      background: #fff; border-top: 1px solid {LINEA}; padding: 4px 2px calc(4px + env(safe-area-inset-bottom));
+                      flex-direction: row !important; flex-wrap: nowrap !important; justify-content: space-around;
+                      gap: 0 !important; box-shadow: 0 -4px 14px rgba(11,57,84,.06); }}
+  .st-key-nav_movil > div {{ flex: 1 1 0; min-width: 0; width: auto !important; }}
+  .st-key-nav_movil a {{ flex-direction: column; gap: 0; padding: 4px 0; justify-content: center; }}
+  .st-key-nav_movil a p {{ font-size: 11px !important; white-space: nowrap; }}
+  .st-key-nav_movil a span {{ font-size: 22px; }}
   .stTabs [data-baseweb="tab"] p {{ font-size: 14px; }}
   .stTabs [role="tablist"], .stTabs [data-baseweb="tab-list"] {{ flex-wrap: wrap !important; overflow: visible !important;
                                                                  row-gap: 2px; }}
@@ -312,6 +360,10 @@ try:
     df_todos = almacen.acuerdos_df()
     actas_todas = almacen.actas_df()
     asis_todos = almacen.asistencia_df()
+    try:
+        IGNORADOS = set(json.loads(almacen.leer_config("control_ignorados") or "[]"))
+    except (ValueError, TypeError):
+        IGNORADOS = set()
     terminos = tz.parsear(texto_tesauro())
     HAY_USUARIOS = not almacen.usuarios_df().empty
 except Exception as e:
@@ -457,14 +509,6 @@ def cerrar_guia():
 
 def barra_superior():
     """Botones «¿Cómo funciona?» y «Equipo», arriba a la derecha de cada sección."""
-    u = usuario_actual()
-    with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center",
-                      key="barra_superior"):
-        st.button("¿Cómo funciona?", icon=":material/help:", on_click=abrir_guia, key="btn_guia")
-        etiqueta = u["nombre"].split()[0] if u else "Equipo"
-        with st.popover(etiqueta, icon=":material/verified_user:" if u else ":material/lock:",
-                        type="tertiary", key="pop_equipo"):
-            panel_equipo()
     if st.session_state.get("guia_abierta"):
         guia()
 
@@ -511,7 +555,7 @@ PASOS_GUIA = [
      "La IA responde citando cada acuerdo para que pueda verificarlo."),
     ("info", "#2C6A8C", "Datos abiertos y ayuda",
      "En «Datos» descargue toda la información en Excel o CSV. Si tiene dudas, toque el ícono ⓘ junto a "
-     "cada título. Vuelva a ver esta guía con «¿Cómo funciona?»."),
+     "cada título. Vuelva a ver esta guía cuando quiera en «Ayuda»."),
 ]
 
 
@@ -549,9 +593,11 @@ def barras_temas(D, alto_min=300):
     t = D.groupby("tema").size().sort_values().reset_index(name="acuerdos")
     fig = px.bar(t, x="acuerdos", y="tema", orientation="h", color="tema",
                  color_discrete_map={x: color_tema(x) for x in t.tema}, text="acuerdos")
-    fig.update_traces(textposition="outside", cliponaxis=False, marker_cornerradius=6)
-    fig.update_layout(height=max(alto_min, 38 * len(t) + 40), showlegend=False, yaxis_title=None,
-                      xaxis_title=None, xaxis_visible=False)
+    fig.update_traces(textposition="outside", cliponaxis=False, marker_cornerradius=6,
+                      textfont=dict(size=15, color=AZUL))
+    fig.update_layout(height=max(alto_min, 42 * len(t) + 40), showlegend=False, yaxis_title=None,
+                      xaxis_title=None, xaxis_visible=False, bargap=0.35)
+    fig.update_yaxes(tickfont=dict(size=15), ticksuffix="  ")
     return fig
 
 
@@ -627,7 +673,7 @@ def dona_temas(D):
     t = D.groupby("tema").size().reset_index(name="acuerdos")
     fig = px.pie(t, names="tema", values="acuerdos", hole=0.62, color="tema",
                  color_discrete_map={x: color_tema(x) for x in t.tema})
-    fig.update_traces(textinfo="percent", textposition="inside", sort=True,
+    fig.update_traces(textinfo="percent", textposition="inside", sort=True, textfont=dict(size=15),
                       marker=dict(line=dict(color="white", width=2)))
     fig.update_layout(height=380, showlegend=True, legend=dict(orientation="h", y=-0.05, x=0, yanchor="top"))
     return fig
@@ -1043,7 +1089,10 @@ def filtros_explorar():
         opciones_cant = ["Todos"] + sorted(base_p.canton.unique(), key=norm)
         cant = c2.selectbox("Cantón", opciones_cant,
                             index=opciones_cant.index(CANTON_URL) if CANTON_URL in opciones_cant else 0)
-        tema = c3.selectbox("Tema", ["Todos"] + sorted(df.tema.unique(), key=norm))
+        temas_op = ["Todos"] + sorted(df.tema.unique(), key=norm)
+        if st.session_state.get("f_tema") not in temas_op:
+            st.session_state["f_tema"] = "Todos"
+        tema = c3.selectbox("Tema", temas_op, key="f_tema")
         anios = sorted([a for a in df.anio.unique() if a.isdigit()], reverse=True)
         anio = c4.selectbox("Año", ["Todos"] + anios)
         q = c5.text_input("Buscar palabras", placeholder="Por ejemplo: puente, patente, agua")
@@ -1063,6 +1112,29 @@ def filtros_explorar():
     return A, alcance, prov, anio
 
 
+def ir_a_busqueda(texto: str):
+    """El buscador de la portada lleva a la persona al lugar correcto: un cantón, un tema o la IA."""
+    nq = norm(texto).strip(" ¿?¡!.")
+    palabras = len(nq.split())
+    if palabras <= 4:
+        for c in sorted(df.canton.unique(), key=lambda c: -len(c)):
+            if norm(c) == nq or (palabras <= 3 and norm(c) in nq):
+                evento("busqueda", f"cantón: {c}")
+                st.session_state["canton_elegido"] = c
+                st.session_state["anio_canton"] = "Todos"
+                st.switch_page(PAGINA_CANTON, query_params={"canton": c})
+        temas_d = [t for t in df.tema.unique() if t != tz.SIN_CLASIFICAR]
+        for t in sorted(temas_d, key=lambda t: -len(t)):
+            if norm(t) == nq or norm(t) in nq or (len(nq) >= 4 and nq in norm(t)):
+                evento("busqueda", f"tema: {t}")
+                st.session_state["f_tema"] = t
+                st.toast(f"Mostrando los acuerdos sobre {t}.", icon=":material/filter_alt:")
+                return
+    evento("busqueda", "pregunta")
+    st.session_state["pregunta_pendiente"] = texto
+    st.switch_page(PAGINA_PREGUNTAR)
+
+
 def pagina_explorar():
     barra_superior()
     titulo = "¿Qué deciden los concejos municipales en Costa Rica?"
@@ -1070,15 +1142,38 @@ def pagina_explorar():
         cabecera("Explorar", titulo, compacta=True)
         bienvenida()
         return
-    franja = st.empty()  # la franja se llena después de filtrar, para mostrar las cifras de la vista
+    with st.container(key="portada"):
+        etiqueta_slot = st.empty()
+        st.markdown(f"<h1>{esc(titulo)}</h1>", unsafe_allow_html=True)
+        with st.form("buscar_todo", border=False, clear_on_submit=True):
+            b1, b2 = st.columns([6, 1], vertical_alignment="bottom")
+            q = b1.text_input("¿Qué quiere saber?", label_visibility="collapsed",
+                              placeholder="Escriba un cantón, un tema o una pregunta…")
+            buscar = b2.form_submit_button("Buscar", type="primary", icon=":material/search:", width="stretch")
+        ej_canton = df.canton.value_counts().index[0]
+        validos_df = df[df.tema != tz.SIN_CLASIFICAR]
+        ej_tema = validos_df.tema.value_counts().index[0] if len(validos_df) else ""
+        atajo = None
+        with st.container(horizontal=True, horizontal_alignment="center", vertical_alignment="center",
+                          gap="small", key="atajos"):
+            st.markdown('<p class="ej">Por ejemplo:</p>', unsafe_allow_html=True)
+            for i, ej in enumerate([ej_canton, ej_tema, EJEMPLOS[0]]):
+                if ej and st.button(ej, key=f"atajo_{i}"):
+                    atajo = ej
+        cifras_slot = st.empty()
+    consulta_txt = (q.strip() if buscar else "") or atajo
+    if consulta_txt:
+        ir_a_busqueda(consulta_txt)
     A, alcance, prov, anio = filtros_explorar()
     sesiones = A[["canton", "sesion", "acta_id"]].drop_duplicates().shape[0]
     validos = A[A.tema != tz.SIN_CLASIFICAR]
-    cabecera("Explorar" if alcance == "Todo el país" else f"Explorar · {alcance}", titulo, cifras=[
-        (f"{len(A):,}".replace(",", "."), "acuerdos"),
-        (sesiones, "sesiones analizadas"),
-        (validos.tema.mode().iat[0] if len(validos) else "—", "tema más frecuente"),
-    ], lugar=franja)
+    etiqueta_slot.markdown(f'<div class="etiqueta">{esc("Explorar" if alcance == "Todo el país" else "Explorar · " + alcance)}'
+                           '</div>', unsafe_allow_html=True)
+    tema_top = esc(validos.tema.mode().iat[0]) if len(validos) else "—"
+    cifras_slot.markdown(
+        f'<div class="cifras-linea"><span><b>{len(A):,}</b> acuerdos</span>'.replace(",", ".") +
+        f'<span><b>{sesiones}</b> sesiones</span><span>tema más frecuente: <b>{tema_top}</b></span></div>',
+        unsafe_allow_html=True)
     if A.empty:
         st.info("No hay acuerdos con estos filtros. Pruebe quitando alguno.", icon=":material/filter_alt_off:")
         return
@@ -1188,6 +1283,10 @@ def pagina_canton():
         ultima = P.fecha[P.fecha != ""].max() if (P.fecha != "").any() else ""
         chips = (f'<span>📅 Última sesión: {esc(fecha_palabras(ultima))}</span>' if ultima else "")
         chips += f'<span>✔ {round(100 * P.firme.mean())}% en firme</span>'
+        cob = control.cobertura(actas_todas[actas_todas.estado == "publicada"], elegido, anio, IGNORADOS)
+        if cob:
+            chips += (f'<span title="Según la numeración de las actas">📚 Tenemos {cob[0]} de {cob[1]} sesiones '
+                      f'ordinarias de {cob[2]}</span>')
     mm = minimapa(elegido)
     mm_html = f'<div class="minimapa">{mm}<small>Dónde queda</small></div>' if mm else ""
     st.markdown(f'<div class="ficha"><div class="txt"><div class="prov">Provincia de {esc(provincia_de(elegido))}'
@@ -1284,20 +1383,24 @@ def pagina_preguntar():
     hist = st.session_state.setdefault("conversacion", [])
     usadas = st.session_state.get("preguntas_hechas", 0)
     restantes = None if puede("ia") else LIMITE_PREGUNTAS - usadas
-    titulo_ayuda("Pruebe con un ejemplo",
-                 "Si su pregunta nombra un **cantón**, un **año** o un **tema**, la búsqueda se limita a eso. "
-                 "Cada respuesta cita los acuerdos con un número, por ejemplo [2], y debajo puede abrir esos "
-                 "acuerdos para verificarlos.")
-    cols = st.columns(len(EJEMPLOS))
+    with st.container(key="caja_pregunta"):
+        with st.form("form_pregunta", clear_on_submit=True, border=False):
+            fc1, fc2 = st.columns([5, 1], vertical_alignment="bottom")
+            texto = fc1.text_input("Su pregunta", label_visibility="collapsed",
+                                   placeholder="Escriba su pregunta. Ej.: ¿Qué se ha decidido sobre agua en Acosta?")
+            enviar = fc2.form_submit_button("Preguntar", type="primary", width="stretch", icon=":material/send:")
     sugerida = None
-    for col, ej in zip(cols, EJEMPLOS):
-        if col.button(ej, key=f"ej_{ej}", width="stretch"):
-            sugerida = ej
-    with st.form("form_pregunta", clear_on_submit=True, border=False):
-        fc1, fc2 = st.columns([5, 1], vertical_alignment="bottom")
-        texto = fc1.text_input("Su pregunta", placeholder="Ej.: ¿Qué se ha decidido sobre agua potable en Acosta?")
-        enviar = fc2.form_submit_button("Preguntar", type="primary", width="stretch", icon=":material/send:")
-    pregunta = sugerida or (texto.strip() if enviar else "")
+    with st.container(horizontal=True, vertical_alignment="center", gap="small", key="ejemplos"):
+        st.caption("Pruebe con:")
+        for ej in EJEMPLOS:
+            if st.button(ej, key=f"ej_{ej}"):
+                sugerida = ej
+        with st.popover("", icon=":material/info:", type="tertiary", help="¿Cómo funciona?"):
+            st.markdown("Si su pregunta nombra un **cantón**, un **año** o un **tema**, la búsqueda se limita a eso. "
+                        "Cada respuesta cita los acuerdos con un número, por ejemplo [2], y debajo puede abrir esos "
+                        "acuerdos para verificarlos.")
+    pendiente = st.session_state.pop("pregunta_pendiente", None)
+    pregunta = sugerida or (texto.strip() if enviar else "") or (pendiente or "")
     if pregunta:
         if restantes is not None and restantes <= 0:
             st.warning("Llegó al límite de preguntas de esta visita. Vuelva más tarde.")
@@ -1465,13 +1568,23 @@ def seccion_acerca():
 
 def pagina_datos():
     barra_superior()
-    cabecera("Datos", "Datos abiertos y cómo funciona",
-             "Descargue toda la información libremente y conozca cómo se construye la plataforma.")
-    t1, t2 = st.tabs([":material/dataset: Datos abiertos", ":material/info: Acerca de y tesauro"])
-    with t1:
-        seccion_datos_abiertos()
-    with t2:
-        seccion_acerca()
+    cabecera("Datos", "Datos abiertos", "Descargue toda la información libremente, en Excel, CSV o JSON.")
+    seccion_datos_abiertos()
+
+
+def pagina_ayuda():
+    barra_superior()
+    cabecera("Ayuda", "¿Cómo funciona?", "Todo lo que puede hacer en la plataforma, en cinco pasos.")
+    c1, c2 = st.columns([3, 1], vertical_alignment="center")
+    c1.markdown("Si es su primera vez, la guía paso a paso le muestra cada sección en un minuto.")
+    c2.button("Ver la guía paso a paso", type="primary", icon=":material/play_circle:", on_click=abrir_guia,
+              width="stretch", key="btn_guia_ayuda")
+    cols = st.columns(len(PASOS_GUIA))
+    for i, (col, (_, color, titulo_p, texto_p)) in enumerate(zip(cols, PASOS_GUIA), 1):
+        col.markdown(f'<div class="paso-card"><div class="num" style="background:{color}">{i}</div>'
+                     f'<b>{esc(titulo_p)}</b><span>{esc(texto_p)}</span></div>', unsafe_allow_html=True)
+    st.space("medium")
+    seccion_acerca()
 
 
 # ---------- Administrar
@@ -1966,6 +2079,113 @@ def seccion_acuerdos_publicados():
         st.rerun()
 
 
+def _ignorar(clave: str):
+    almacen.guardar_config("control_ignorados", json.dumps(sorted(IGNORADOS | {clave}), ensure_ascii=False))
+
+
+def _ignorar_varias(claves: list):
+    almacen.guardar_config("control_ignorados", json.dumps(sorted(IGNORADOS | set(claves)), ensure_ascii=False))
+
+
+def _restaurar(canton: str, anio: str):
+    quedan = [k for k in IGNORADOS if not (k.startswith(canton + "|") and (f"|{anio}|" in k or f"|semana|{anio}" in k))]
+    almacen.guardar_config("control_ignorados", json.dumps(sorted(quedan), ensure_ascii=False))
+
+
+def seccion_control():
+    st.write("Revisa si faltan actas: números de sesión que se saltan, semanas sin sesión ordinaria (por ley hay "
+             "al menos una por semana) y cantones sin actas recientes. Incluye las actas pendientes de revisión.")
+    if actas_todas.empty:
+        st.info("Todavía no hay actas cargadas.")
+        return
+    prep = control.preparar(actas_todas)
+    anios = sorted({a for a in prep.anio_s if a}, reverse=True)
+    if not anios:
+        st.info("Las actas no tienen fecha ni número de sesión legible.")
+        return
+    c1, c2 = st.columns([1, 2], vertical_alignment="bottom")
+    anio = c1.selectbox("Año", anios, key="ctl_anio")
+    solo_avisos = c2.toggle("Mostrar solo cantones con avisos", value=True, key="ctl_solo")
+    res = control.revisar(actas_todas, anio, IGNORADOS)
+    este_anio = anio == str(pd.Timestamp.today().year)
+    for r in res:
+        r["avisos"] = len(r["faltan_num"]) + len(r["faltan_semana"])
+        r["viejo"] = este_anio and not r["reciente"]
+    con_falta = [r for r in res if r["avisos"]]
+    viejos = [r for r in res if r["viejo"]]
+    al_dia = [r for r in res if not r["avisos"] and not r["viejo"]]
+    tarjetas([("✅", len(al_dia), "cantones al día", VERDE), ("📄", len(con_falta), "con actas faltantes", NARANJA),
+              ("⏳", len(viejos), f"sin actas en más de {control.DIAS_RECIENTE} días", AMARILLO)])
+    col = {"subida": VERDE, "falta": NARANJA, "ignorada": "#C9D3DA"}
+    leyenda = (f'<div class="ctl-leyenda"><span><i style="background:{VERDE}"></i>Subida</span>'
+               f'<span><i style="background:{NARANJA}"></i>Falta</span><span><i style="background:#C9D3DA"></i>'
+               'Marcada «no existe» o «no hubo sesión»</span></div>')
+    mostrados = 0
+    for r in sorted(res, key=lambda r: (-r["avisos"], not r["viejo"], norm(r["canton"]))):
+        if solo_avisos and not r["avisos"] and not r["viejo"] and not r["sin_numero"]:
+            continue
+        mostrados += 1
+        partes = []
+        if r["faltan_num"]:
+            partes.append(f"faltan {plural(len(r['faltan_num']), 'acta', 'actas')}")
+        if r["faltan_semana"]:
+            partes.append(plural(len(r["faltan_semana"]), "semana sin ordinaria", "semanas sin ordinaria"))
+        if r["viejo"]:
+            partes.append(f"sin actas desde {fecha_palabras(r['ultima'])}")
+        if r["sin_numero"]:
+            partes.append(f"{len(r['sin_numero'])} sin número legible")
+        icono = "🟠" if r["avisos"] else ("🟡" if r["viejo"] or r["sin_numero"] else "🟢")
+        with st.expander(f"{icono} {r['canton']} · " + (", ".join(partes) if partes else "al día")):
+            st.caption(f"Última acta: {fecha_palabras(r['ultima']) if r['ultima'] else '—'}")
+            for tipo, estados in r["series"].items():
+                st.markdown(f"**{tipo}s {anio}** (por número)")
+                tira = "".join(f'<span style="background:{col[e]}" title="{tipo} {n}: {e}">{n}</span>'
+                               for n, e in estados.items())
+                st.markdown(f'<div class="ctl-tira">{tira}</div>', unsafe_allow_html=True)
+            if r["semanas"]:
+                st.markdown("**Semanas con sesión ordinaria**")
+                sem = "".join(f'<span style="background:{col[e]}" title="Semana {k[-2:]}: {e}"></span>'
+                              for k, e in r["semanas"].items())
+                st.markdown(f'<div class="ctl-sem">{sem}</div>', unsafe_allow_html=True)
+            st.markdown(leyenda, unsafe_allow_html=True)
+            for f in r["faltan_num"]:
+                entre = (f" (entre {fecha_palabras(f['antes'])} y {fecha_palabras(f['despues'])})"
+                         if f["antes"] and f["despues"] else "")
+                a1, a2 = st.columns([4, 1], vertical_alignment="center")
+                a1.markdown(f":material/description: Falta la **{f['tipo']} {f['num']}-{anio}**{entre}")
+                a2.button("No existe", key=f"ign_{f['clave']}", on_click=_ignorar, args=(f["clave"],),
+                          width="stretch", help="La sesión no se hizo o no tiene acta. El aviso no vuelve a salir.")
+            if len(r["faltan_semana"]) > 8:
+                b1, b2 = st.columns([4, 1], vertical_alignment="center")
+                b1.markdown(f"**{len(r['faltan_semana'])} semanas sin sesión ordinaria.** Se muestran las 8 más "
+                            "recientes. Si sabe que en esas semanas no hubo sesión, puede marcarlas todas.")
+                b2.button("Marcar todas", key=f"ign_todas_{r['canton']}_{anio}", width="stretch",
+                          on_click=_ignorar_varias, args=([f["clave"] for f in r["faltan_semana"]],))
+            for f in r["faltan_semana"][-8:]:
+                a1, a2 = st.columns([4, 1], vertical_alignment="center")
+                a1.markdown(f":material/event_busy: No hay sesión ordinaria en la semana del "
+                            f"**{fecha_palabras(f['lunes'])}**")
+                a2.button("No hubo sesión", key=f"ign_{f['clave']}", on_click=_ignorar, args=(f["clave"],),
+                          width="stretch", help="Feriado, receso u otra razón. El aviso no vuelve a salir.")
+            if r["sin_numero"]:
+                st.markdown("**Actas sin número de sesión legible.** Escriba el tipo y número, por ejemplo "
+                            "«Ordinaria 12-2026», para que el control las tome en cuenta.")
+                for x in r["sin_numero"]:
+                    s1, s2 = st.columns([4, 1], vertical_alignment="bottom")
+                    nuevo = s1.text_input(f"{x['archivo']} · {fecha_palabras(x['fecha']) if x['fecha'] else 's. f.'}",
+                                          value=x["sesion"] or "", key=f"ses_{x['id']}")
+                    if s2.button("Guardar", key=f"ses_g_{x['id']}", width="stretch") and nuevo.strip():
+                        almacen.cambiar_sesion(x["id"], nuevo.strip())
+                        almacen.registrar(quien(), "Corrigió número de sesión", f"{x['archivo']} → {nuevo}")
+                        st.rerun()
+            if r["ignorados_n"]:
+                st.button(f"Volver a mostrar {plural(r['ignorados_n'], 'aviso marcado', 'avisos marcados')}",
+                          key=f"rest_{r['canton']}_{anio}", type="tertiary", icon=":material/undo:",
+                          on_click=_restaurar, args=(r["canton"], anio))
+    if not mostrados:
+        st.success("Todo al día: no se detectaron actas faltantes en este año.", icon=":material/task_alt:")
+
+
 def seccion_asistencia_admin():
     st.write("Corrija la lista de asistencia de un acta ya publicada, o revise la que se agregó a actas viejas.")
     pub = actas_todas[actas_todas.estado == "publicada"].copy()
@@ -1999,6 +2219,7 @@ def pagina_admin():
     if puede("usuarios"):
         secciones.append((f"Revisión ({len(PENDIENTES)})" if len(PENDIENTES) else "Revisión", seccion_revision))
         secciones.append(("Asistencia", seccion_asistencia_admin))
+    secciones.insert(2, ("Control de actas", seccion_control))
     secciones += [("Acuerdos publicados", seccion_acuerdos_publicados), ("Calidad", seccion_calidad),
                   ("Visitas", seccion_visitas), ("Tesauro", seccion_tesauro), ("Reclasificar", seccion_reclasificar)]
     if puede("usuarios"):
@@ -2010,12 +2231,15 @@ def pagina_admin():
 
 
 # ------------------------------------------------------------------ Menú de secciones
-PAGINA_EXPLORAR = st.Page(pagina_explorar, title="Explorar", icon=":material/search:", url_path="explorar",
+PAGINA_EXPLORAR = st.Page(pagina_explorar, title="Explorar", icon=":material/search:", url_path="inicio",
                           default=True)
 PAGINA_CANTON = st.Page(pagina_canton, title="Mi cantón", icon=":material/location_on:", url_path="mi-canton")
 PAGINA_PREGUNTAR = st.Page(pagina_preguntar, title="Preguntar", icon=":material/forum:", url_path="preguntar")
 PAGINA_DATOS = st.Page(pagina_datos, title="Datos", icon=":material/database:", url_path="datos")
-paginas = [PAGINA_EXPLORAR, PAGINA_CANTON, PAGINA_PREGUNTAR, PAGINA_DATOS]
+PAGINA_AYUDA = st.Page(pagina_ayuda, title="Ayuda", icon=":material/help:", url_path="ayuda")
+# /explorar también funciona (antes daba «Page not found»)
+PAGINA_EXPLORAR_ALIAS = st.Page(pagina_explorar, title="Explorar", url_path="explorar", visibility="hidden")
+paginas = [PAGINA_EXPLORAR, PAGINA_CANTON, PAGINA_PREGUNTAR, PAGINA_DATOS, PAGINA_AYUDA, PAGINA_EXPLORAR_ALIAS]
 if puede("editar") or puede("usuarios"):
     paginas.append(st.Page(pagina_admin, title="Administrar", icon=":material/settings:", url_path="administrar"))
 
@@ -2035,7 +2259,21 @@ if CANTON_URL and not st.session_state.get("enlace_usado"):
 
 navegacion.run()
 
+# Menú fijo abajo en el teléfono, como en las aplicaciones (en la computadora no se ve)
+with st.container(horizontal=True, key="nav_movil"):
+    for _p, _t, _i in [(PAGINA_EXPLORAR, "Explorar", ":material/search:"),
+                       (PAGINA_CANTON, "Mi cantón", ":material/location_on:"),
+                       (PAGINA_PREGUNTAR, "Preguntar", ":material/forum:"),
+                       (PAGINA_DATOS, "Datos", ":material/database:"),
+                       (PAGINA_AYUDA, "Ayuda", ":material/help:")]:
+        st.page_link(_p, label=_t, icon=_i)
+
 st.markdown(f'<div class="pie">Una herramienta de <b>Cívica</b> · civicacr.com · '
             f'{visitas_totales():,} visitas'.replace(",", ".") +
             ' · Los acuerdos se extraen con IA: verifique la información con el acta original.</div>',
             unsafe_allow_html=True)
+with st.container(horizontal=True, key="pie_equipo"):
+    _u = usuario_actual()
+    with st.popover(f"Sesión: {_u['nombre'].split()[0]}" if _u else "Acceso del equipo",
+                    icon=":material/verified_user:" if _u else ":material/lock:", type="tertiary", key="pop_equipo"):
+        panel_equipo()
