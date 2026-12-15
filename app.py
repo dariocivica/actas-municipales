@@ -166,6 +166,13 @@ section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
 .conjunto b {{ display: block; color: {AZUL}; font-size: 16px; }}
 .conjunto span:not(.ic) {{ color: {GRIS_TEXTO}; font-size: 12px; }}
 .conj-desc {{ color: #3D5A6E; font-size: 14px; line-height: 1.45; margin: 8px 0 2px; }}
+[data-testid="stHorizontalBlock"]:has(.st-key-filtros_lateral) {{ align-items: stretch !important; }}
+[data-testid="stLayoutWrapper"]:has(> .st-key-filtros_lateral) {{ position: sticky; top: 4.4rem; z-index: 2;
+                                                                align-self: flex-start; }}
+.st-key-filtros_lateral {{ background: {AIRE}; border-radius: 20px; padding: 16px 16px 10px; }}
+.filtros-tit {{ font-weight: 800; color: {AZUL}; font-size: 17px; margin-bottom: 2px; }}
+.filtros-tit .material-icon {{ display: none; }}
+.st-key-filtros_lateral [data-baseweb="select"] > div, .st-key-filtros_lateral input {{ background: #fff; }}
 .st-key-chips_filtros {{ flex-wrap: wrap; background: {AIRE}; border-radius: 999px; padding: 6px 10px 6px 16px;
                          margin: 0 0 16px; row-gap: 6px; }}
 .chips-tit {{ font-weight: 800; color: {AZUL}; font-size: 14px; margin-right: 2px; }}
@@ -1500,28 +1507,23 @@ def filtros_explorar():
         st.session_state["f_anio"] = "Todos"
     ss = st.session_state
 
-    def chip(nombre, valor, neutro):
-        return f"{nombre}: {valor}" if valor != neutro else nombre
-
-    with st.container(horizontal=True, vertical_alignment="center", gap="small", key="chips_filtros"):
-        st.markdown('<span class="chips-tit">Filtrar</span>', unsafe_allow_html=True)
-        with st.popover(chip("Provincia", ss["f_prov"], "Todas"), icon=":material/map:",
-                        type="primary" if ss["f_prov"] != "Todas" else "secondary"):
-            st.selectbox("Provincia", provs, key="f_prov")
-        with st.popover(chip("Cantón", ss["f_cant"], "Todos"), icon=":material/location_on:",
-                        type="primary" if ss["f_cant"] != "Todos" else "secondary"):
-            st.selectbox("Cantón", opciones_cant, key="f_cant")
-        with st.popover(chip("Tema", ss["f_tema"], "Todos"), icon=":material/sell:",
-                        type="primary" if ss["f_tema"] != "Todos" else "secondary"):
-            st.selectbox("Tema", temas_op, key="f_tema")
-        with st.popover(chip("Año", ss["f_anio"], "Todos"), icon=":material/calendar_month:",
-                        type="primary" if ss["f_anio"] != "Todos" else "secondary"):
-            st.selectbox("Año", ["Todos"] + anios, key="f_anio")
-        st.text_input("Buscar palabras", placeholder="🔍 Buscar palabras: puente, patente…", key="f_q",
-                      label_visibility="collapsed", width=280)
-        if any(ss.get(k) not in (None, "", "Todas", "Todos") for k in ("f_prov", "f_cant", "f_tema", "f_anio", "f_q")):
+    activos = any(ss.get(k) not in (None, "", "Todas", "Todos") for k in ("f_prov", "f_cant", "f_tema", "f_anio", "f_q"))
+    if ss.get("dispositivo") == "Teléfono":
+        caja = st.expander("Filtrar" + (" · filtros activos" if activos else ""), icon=":material/tune:",
+                           expanded=False)
+    else:
+        caja = st.container(key="filtros_lateral")
+    with caja:
+        if ss.get("dispositivo") != "Teléfono":
+            st.markdown('<div class="filtros-tit"><span class="material-icon">⚲</span>Filtrar</div>', unsafe_allow_html=True)
+        st.selectbox("Provincia", provs, key="f_prov")
+        st.selectbox("Cantón", opciones_cant, key="f_cant")
+        st.selectbox("Tema", temas_op, key="f_tema")
+        st.selectbox("Año", ["Todos"] + anios, key="f_anio")
+        st.text_input("Buscar palabras", placeholder="Ej.: puente, patente", key="f_q")
+        if activos:
             st.button("Quitar filtros", icon=":material/filter_alt_off:", type="tertiary", on_click=_limpiar_filtros,
-                      key="limpiar_filtros")
+                      key="limpiar_filtros", width="stretch")
     prov, cant, tema, anio, q = ss["f_prov"], ss["f_cant"], ss["f_tema"], ss["f_anio"], ss.get("f_q", "")
     A = base_p
     if cant != "Todos":
@@ -1613,88 +1615,91 @@ def pagina_explorar():
     consulta_txt = (q.strip() if buscar else "") or atajo
     if consulta_txt:
         ir_a_busqueda(consulta_txt)
-    A, alcance, prov, anio = filtros_explorar()
-    sesiones = A[["canton", "sesion", "acta_id"]].drop_duplicates().shape[0]
-    validos = A[A.tema != tz.SIN_CLASIFICAR]
-    etiqueta_slot.markdown(f'<div class="etiqueta">{esc("Explorar" if alcance == "Todo el país" else "Explorar · " + alcance)}'
-                           '</div>', unsafe_allow_html=True)
-    tema_top = esc(validos.tema.mode().iat[0]) if len(validos) else "—"
-    cifras_slot.markdown(
-        f'<div class="cifras-linea"><span><b>{len(A):,}</b> acuerdos</span>'.replace(",", ".") +
-        f'<span><b>{sesiones}</b> sesiones</span><span>tema más frecuente: <b>{tema_top}</b></span></div>',
-        unsafe_allow_html=True)
-    if A.empty:
-        st.info("No hay acuerdos con estos filtros. Pruebe quitando alguno.", icon=":material/filter_alt_off:")
-        return
-    c1, c2 = st.columns(2, gap="large")
-    with c1:
-        with st.container(border=True):
-            titulo_ayuda("¿Sobre qué se decide?",
-                         "Cada bloque es un **tema** del tesauro: mientras más grande, más acuerdos tiene. "
-                         "**Toque un tema** para ver solo sus acuerdos en toda la página. Con «Lista» los ve en orden.")
-            vista_t = st.segmented_control("Vista de temas", ["Mosaico", "Lista"], default="Mosaico",
-                                           key="vista_temas", label_visibility="collapsed") or "Mosaico"
-            if vista_t == "Mosaico":
-                fig_m, temas_m = mosaico_temas(A)
-                st.plotly_chart(fig_m, width="stretch", config={"displayModeBar": False, "staticPlot": True},
-                                key="g_mosaico")
-                actual = st.session_state.get("f_tema", "Todos")
-                st.session_state["pills_tema"] = actual if actual in temas_m else None
-                st.pills("Filtrar por tema", temas_m, key="pills_tema", label_visibility="collapsed",
-                         on_change=lambda: st.session_state.__setitem__(
-                             "f_tema", st.session_state.get("pills_tema") or "Todos"))
-            else:
-                L = lista_temas(A)
-                st.dataframe(L, hide_index=True, width="stretch", key="g_lista", height=min(36 * len(L) + 40, 430),
-                             on_select=lambda: _elegir_tema("g_lista", list(L.tema)), selection_mode="single-row",
-                             column_config={"n": st.column_config.NumberColumn("", width=36),
-                                            "tema": st.column_config.TextColumn("Tema", width="medium"),
-                                            "acuerdos": st.column_config.NumberColumn("Acuerdos", width="small"),
-                                            "porcentaje": st.column_config.ProgressColumn(
-                                                "Porcentaje", format="percent", min_value=0, max_value=1)})
-            st.caption("Toque un tema para ver solo sus acuerdos en toda la página.")
-    with c2:
-        with st.container(border=True):
-            titulo_ayuda("¿Dónde se decide?",
-                         "Cada zona es un **cantón**. Mientras más oscuro, más acuerdos tomó. Pase el dedo o el "
-                         "mouse sobre un cantón para ver su tema principal. Con «Tema más frecuente» cada cantón "
-                         "se pinta con el color de su tema principal.")
-            mapa(A, alto=460)
-    with st.container(border=True):
-        titulo_ayuda("Acuerdos por mes",
-                     "Cuántos acuerdos se tomaron cada mes. El número sobre cada barra es la cantidad. Con "
-                     "«Ver un tema» puede ver solo los acuerdos de un tema. Un mes vacío puede ser un mes sin "
-                     "actas cargadas.")
-        linea_tiempo(A, "explorar")
-    with st.expander("Ver la tabla de cantones y temas", icon=":material/grid_on:"):
-        H = df if prov == "Todas" else df[df.provincia == prov]
-        H = H if anio == "Todos" else H[H.anio == anio]
-        st.caption("Cada celda indica cuántos acuerdos tomó un cantón sobre un tema.")
-        piv = pd.crosstab(H.canton, H.tema)
-        temas_o = [t for t in piv.sum().sort_values(ascending=False).index if t != tz.SIN_CLASIFICAR]
-        if tz.SIN_CLASIFICAR in piv.columns:
-            temas_o.append(tz.SIN_CLASIFICAR)  # «Sin clasificar» al final, en gris
-        piv = piv.loc[piv.sum(axis=1).sort_values(ascending=False).index, temas_o]
-        validos_p = piv.drop(columns=[tz.SIN_CLASIFICAR], errors="ignore")
-        rangos = rangos_escala(int(validos_p.values.max()) if validos_p.size else 1)
-        cab = "".join(f'<th class="{"sc" if t == tz.SIN_CLASIFICAR else ""}"><span>{esc(t)}</span></th>' for t in temas_o)
-        filas = ""
-        for c, fila in piv.iterrows():
-            celdas = ""
-            for t in temas_o:
-                v = int(fila[t])
-                tip = f'{esc(c)} · {esc(t)}: {v} acuerdo{"s" if v != 1 else ""}'
-                if t == tz.SIN_CLASIFICAR:
-                    celdas += f'<td class="sc" title="{tip}">{v or ""}</td>'
-                elif v:
-                    bg, fg = tono(v, rangos)
-                    celdas += f'<td style="background:{bg};color:{fg}" title="{tip}">{v}</td>'
+    col_f, col_c = st.columns([1, 3.4], gap="large")
+    with col_f:
+        A, alcance, prov, anio = filtros_explorar()
+    with col_c:
+        sesiones = A[["canton", "sesion", "acta_id"]].drop_duplicates().shape[0]
+        validos = A[A.tema != tz.SIN_CLASIFICAR]
+        etiqueta_slot.markdown(f'<div class="etiqueta">{esc("Explorar" if alcance == "Todo el país" else "Explorar · " + alcance)}'
+                               '</div>', unsafe_allow_html=True)
+        tema_top = esc(validos.tema.mode().iat[0]) if len(validos) else "—"
+        cifras_slot.markdown(
+            f'<div class="cifras-linea"><span><b>{len(A):,}</b> acuerdos</span>'.replace(",", ".") +
+            f'<span><b>{sesiones}</b> sesiones</span><span>tema más frecuente: <b>{tema_top}</b></span></div>',
+            unsafe_allow_html=True)
+        if A.empty:
+            st.info("No hay acuerdos con estos filtros. Pruebe quitando alguno.", icon=":material/filter_alt_off:")
+            return
+        c1, c2 = st.columns(2, gap="large")
+        with c1:
+            with st.container(border=True):
+                titulo_ayuda("¿Sobre qué se decide?",
+                             "Cada bloque es un **tema** del tesauro: mientras más grande, más acuerdos tiene. "
+                             "**Toque un tema** para ver solo sus acuerdos en toda la página. Con «Lista» los ve en orden.")
+                vista_t = st.segmented_control("Vista de temas", ["Mosaico", "Lista"], default="Mosaico",
+                                               key="vista_temas", label_visibility="collapsed") or "Mosaico"
+                if vista_t == "Mosaico":
+                    fig_m, temas_m = mosaico_temas(A)
+                    st.plotly_chart(fig_m, width="stretch", config={"displayModeBar": False, "staticPlot": True},
+                                    key="g_mosaico")
+                    actual = st.session_state.get("f_tema", "Todos")
+                    st.session_state["pills_tema"] = actual if actual in temas_m else None
+                    st.pills("Filtrar por tema", temas_m, key="pills_tema", label_visibility="collapsed",
+                             on_change=lambda: st.session_state.__setitem__(
+                                 "f_tema", st.session_state.get("pills_tema") or "Todos"))
                 else:
-                    celdas += f'<td class="cero" title="{tip}">·</td>'
-            filas += f'<tr><th class="fila">{esc(c)}</th>{celdas}</tr>'
-        st.markdown(f'<div class="tabla-ct"><table><tr><th></th>{cab}</tr>{filas}</table></div>'
-                    f'{leyenda_escala(rangos).replace("Sin actas cargadas", "Sin acuerdos de ese tema · «Sin clasificar» en gris")}',
-                    unsafe_allow_html=True)
+                    L = lista_temas(A)
+                    st.dataframe(L, hide_index=True, width="stretch", key="g_lista", height=min(36 * len(L) + 40, 430),
+                                 on_select=lambda: _elegir_tema("g_lista", list(L.tema)), selection_mode="single-row",
+                                 column_config={"n": st.column_config.NumberColumn("", width=36),
+                                                "tema": st.column_config.TextColumn("Tema", width="medium"),
+                                                "acuerdos": st.column_config.NumberColumn("Acuerdos", width="small"),
+                                                "porcentaje": st.column_config.ProgressColumn(
+                                                    "Porcentaje", format="percent", min_value=0, max_value=1)})
+                st.caption("Toque un tema para ver solo sus acuerdos en toda la página.")
+        with c2:
+            with st.container(border=True):
+                titulo_ayuda("¿Dónde se decide?",
+                             "Cada zona es un **cantón**. Mientras más oscuro, más acuerdos tomó. Pase el dedo o el "
+                             "mouse sobre un cantón para ver su tema principal. Con «Tema más frecuente» cada cantón "
+                             "se pinta con el color de su tema principal.")
+                mapa(A, alto=460)
+        with st.container(border=True):
+            titulo_ayuda("Acuerdos por mes",
+                         "Cuántos acuerdos se tomaron cada mes. El número sobre cada barra es la cantidad. Con "
+                         "«Ver un tema» puede ver solo los acuerdos de un tema. Un mes vacío puede ser un mes sin "
+                         "actas cargadas.")
+            linea_tiempo(A, "explorar")
+        with st.expander("Ver la tabla de cantones y temas", icon=":material/grid_on:"):
+            H = df if prov == "Todas" else df[df.provincia == prov]
+            H = H if anio == "Todos" else H[H.anio == anio]
+            st.caption("Cada celda indica cuántos acuerdos tomó un cantón sobre un tema.")
+            piv = pd.crosstab(H.canton, H.tema)
+            temas_o = [t for t in piv.sum().sort_values(ascending=False).index if t != tz.SIN_CLASIFICAR]
+            if tz.SIN_CLASIFICAR in piv.columns:
+                temas_o.append(tz.SIN_CLASIFICAR)  # «Sin clasificar» al final, en gris
+            piv = piv.loc[piv.sum(axis=1).sort_values(ascending=False).index, temas_o]
+            validos_p = piv.drop(columns=[tz.SIN_CLASIFICAR], errors="ignore")
+            rangos = rangos_escala(int(validos_p.values.max()) if validos_p.size else 1)
+            cab = "".join(f'<th class="{"sc" if t == tz.SIN_CLASIFICAR else ""}"><span>{esc(t)}</span></th>' for t in temas_o)
+            filas = ""
+            for c, fila in piv.iterrows():
+                celdas = ""
+                for t in temas_o:
+                    v = int(fila[t])
+                    tip = f'{esc(c)} · {esc(t)}: {v} acuerdo{"s" if v != 1 else ""}'
+                    if t == tz.SIN_CLASIFICAR:
+                        celdas += f'<td class="sc" title="{tip}">{v or ""}</td>'
+                    elif v:
+                        bg, fg = tono(v, rangos)
+                        celdas += f'<td style="background:{bg};color:{fg}" title="{tip}">{v}</td>'
+                    else:
+                        celdas += f'<td class="cero" title="{tip}">·</td>'
+                filas += f'<tr><th class="fila">{esc(c)}</th>{celdas}</tr>'
+            st.markdown(f'<div class="tabla-ct"><table><tr><th></th>{cab}</tr>{filas}</table></div>'
+                        f'{leyenda_escala(rangos).replace("Sin actas cargadas", "Sin acuerdos de ese tema · «Sin clasificar» en gris")}',
+                        unsafe_allow_html=True)
 
 
 def elegir_canton(c):
