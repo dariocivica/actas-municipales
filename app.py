@@ -189,6 +189,37 @@ section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
 .asis-car {{ color: {GRIS_TEXTO}; font-size: 13px; line-height: 1.3; }}
 .asis-barra {{ display: flex; height: 11px; border-radius: 6px; overflow: hidden; background: #EEF1F3; }}
 .asis-num {{ text-align: right; font-size: 14px; color: {AZUL}; font-weight: 600; }}
+.asis-saber {{ background: {AIRE}; border-radius: 16px; padding: 10px 16px; margin: 4px 0 12px; }}
+.asis-saber .tit {{ font-size: 12px; font-weight: 700; color: {VERDE}; text-transform: uppercase; letter-spacing: .04em;
+                   margin: 4px 0 2px; }}
+.asis-saber .ins {{ display: flex; gap: 10px; align-items: center; padding: 7px 0; border-top: 1px solid #E4E9EC;
+                   color: {AZUL}; font-size: 15px; line-height: 1.45; }}
+.asis-saber .ins:first-of-type {{ border-top: 0; }}
+.asis-saber .ic {{ width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; flex: none; }}
+.asis-saber .ic span {{ font-size: 18px; }}
+.asis-grupo {{ font-size: 12px; font-weight: 700; color: {VERDE}; letter-spacing: .04em; margin: 14px 0 2px; }}
+.asis-p {{ display: grid; grid-template-columns: minmax(160px, 1fr) minmax(0, 1.5fr) 64px; gap: 14px; align-items: center;
+          padding: 7px 0; border-top: 1px solid #EEF1F3; }}
+.asis-p .n b {{ color: {AZUL}; font-size: 15px; display: block; line-height: 1.25; }}
+.asis-p .n span {{ color: {GRIS_TEXTO}; font-size: 12px; }}
+.asis-p .d {{ display: flex; flex-wrap: wrap; gap: 4px; }}
+.asis-p .d i {{ width: 14px; height: 14px; border-radius: 50%; display: block; }}
+.asis-p .c {{ text-align: right; color: {AZUL}; font-weight: 700; font-size: 14px; }}
+.asis-ficha {{ display: flex; flex-wrap: wrap; gap: 20px; align-items: center; background: #fff; border: 1px solid {LINEA};
+              border-radius: 18px; padding: 16px 18px; margin: 6px 0 10px; }}
+.asis-ficha .pers {{ display: flex; gap: 12px; align-items: center; flex: 1; min-width: 210px; }}
+.asis-ficha .pers b {{ color: {AZUL}; font-size: 17px; display: block; }}
+.asis-ficha .pers span {{ color: {GRIS_TEXTO}; font-size: 13px; }}
+.asis-ficha .pct {{ text-align: center; min-width: 100px; }}
+.asis-ficha .pct b {{ display: block; font-size: 30px; color: #2E6B64; line-height: 1.1; }}
+.asis-ficha .pct span {{ color: {GRIS_TEXTO}; font-size: 12px; }}
+.asis-ficha .comp {{ flex: 1.2; min-width: 230px; font-size: 13px; color: {AZUL}; }}
+.asis-ficha .comp > div {{ display: flex; align-items: center; gap: 8px; margin: 3px 0; }}
+.asis-ficha .comp .l {{ width: 150px; color: {GRIS_TEXTO}; font-size: 12px; }}
+.asis-ficha .comp .b {{ flex: 1; height: 8px; background: #EEF1F3; border-radius: 4px; overflow: hidden; }}
+.asis-ficha .comp .b i {{ display: block; height: 8px; border-radius: 4px; }}
+.asis-ficha .comp p {{ margin: 6px 0 0; color: #2E6B64; font-size: 13px; }}
+.asis-ficha .comp p.g {{ color: {GRIS_TEXTO}; margin-top: 2px; }}
 .asis-grid {{ overflow-x: auto; }}
 .asis-grid table {{ border-collapse: separate; border-spacing: 4px; font-size: 12px; }}
 .asis-grid th {{ color: {GRIS_TEXTO}; font-weight: 600; white-space: nowrap; padding: 0 2px; }}
@@ -290,6 +321,9 @@ section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
   .ficha .frase {{ font-size: 16px; }}
   .ficha .minimapa {{ width: 140px; margin: 0 auto; }}
   .asis-fila {{ grid-template-columns: 34px minmax(0, 1fr) 54px; row-gap: 6px; }}
+  .asis-p {{ grid-template-columns: minmax(0, 1fr) 56px; row-gap: 6px; }}
+  .asis-p .d {{ grid-column: 1 / 3; grid-row: 2; }}
+  .asis-saber .ins {{ font-size: 14px; }}
   .asis-barra {{ grid-column: 2 / 4; grid-row: 2; }}
   .asis-frase {{ font-size: 16px; }}
   [data-testid="stLayoutWrapper"]:has(> .st-key-ficha_lateral) {{ position: static; }}
@@ -1058,44 +1092,127 @@ def seccion_asistencia(canton: str, anio: str, n_actas: int):
     ver = st.segmented_control("Ver", ["Todas"] + grupos, default="Todas", key=f"asis_ver_{canton}_{anio}",
                                label_visibility="collapsed") or "Todas"
     ses = A.acta_id.nunique()
-    # Frase de resumen
-    partes = []
-    rp = A[A.cargo == "Regiduría propietaria"]
-    if len(rp):
-        partes.append(f"las regidurías propietarias asistieron en promedio al "
-                      f"<b>{round(100 * (rp.estado == 'presente').mean())} %</b>")
+    V = A if ver == "Todas" else A[A.cargo.map(GRUPO_CARGO) == ver]
+    Vp = V.copy()
+    Vp["persona"] = Vp.nombre.map(unificar_nombres(Vp.nombre))
+    orden_ses = (Vp[["acta_id", "fecha"]].drop_duplicates("acta_id").sort_values("fecha").acta_id.tolist())
+    R = resumen_asistencia(V)
+
+    # Historial de cada persona, en orden de fecha: lista de estados (None = no aparece en esa sesión)
+    def historial(p):
+        g = Vp[Vp.persona == p].drop_duplicates("acta_id", keep="last").set_index("acta_id").estado
+        return [g.get(a) for a in orden_ses]
+
+    def racha_final(h, estados):
+        n = 0
+        for e in reversed([x for x in h if x is not None]):
+            if e in estados:
+                n += 1
+            else:
+                break
+        return n
+
+    # 7 · Lo que debe saber (frases automáticas, solo con lo que consta en las actas)
+    frases = []
+    con_varias = R[R.sesiones >= 2]
+    if len(con_varias):
+        todas = int((con_varias.presente == con_varias.sesiones).sum())
+        if todas:
+            frases.append(("ok", f"<b>{todas} de {len(con_varias)}</b> personas asistieron a todas las sesiones "
+                                 "en que aparecen en la lista."))
+    rachas = []
+    for r in R.itertuples():
+        k = racha_final(historial(r.persona), {"ausente", "justificada"})
+        if k >= 3:
+            rachas.append((k, r))
+    for k, r in sorted(rachas, key=lambda x: -x[0])[:2]:
+        frases.append(("alerta", f"<b>{esc(r.persona)}</b> ({esc(r.cargo.lower())}) no estuvo en las últimas "
+                                 f"<b>{k} sesiones</b> registradas."))
+    sust = int(((V.estado == "presente") & (V.sustituye_a != "")).sum())
+    if sust:
+        frases.append(("equipo", f"Las suplencias cubrieron <b>{plural(sust, 'ausencia', 'ausencias')}</b> de "
+                                 "personas propietarias."))
     al = A[A.cargo == "Alcaldía"]
-    if len(al):
+    if len(al) and ver in ("Todas", "Alcaldía"):
         pres_al = al.groupby("acta_id").estado.apply(lambda e: (e == "presente").any())
-        partes.append(f"la alcaldía estuvo presente en <b>{int(pres_al.sum())} de {len(pres_al)}</b>")
-    frase = f"En {plural(ses, 'sesión', 'sesiones')} con lista de asistencia"
-    frase += (", " + " y ".join(partes) + "." if partes else ".")
-    st.markdown(f'<p class="asis-frase">{frase}</p>', unsafe_allow_html=True)
+        frases.append(("alcaldia", f"La alcaldía estuvo presente en <b>{int(pres_al.sum())} de {len(pres_al)}</b> "
+                                   "sesiones."))
+    rp = A[A.cargo == "Regiduría propietaria"]
+    if len(rp) and ver in ("Todas", "Regidurías") and len(frases) < 4:
+        frases.append(("prom", f"Las regidurías propietarias asistieron en promedio al "
+                               f"<b>{round(100 * (rp.estado == 'presente').mean())} %</b> de las sesiones."))
+    iconos = {"ok": ("check_circle", "#E1F2EF", "#2E6B64"), "alerta": ("warning", "#FBE6DC", "#9A3F18"),
+              "equipo": ("group", "#FAEEDA", "#8A5A0B"), "alcaldia": ("account_balance", "#E3EEF2", AZUL),
+              "prom": ("percent", "#E3EEF2", AZUL)}
+    if frases:
+        html_f = "".join(f'<div class="ins"><span class="ic" style="background:{iconos[t][1]};color:{iconos[t][2]}">'
+                         f'<span style="font-family:\'Material Symbols Rounded\';font-weight:400">{iconos[t][0]}</span></span><span>{f}</span></div>'
+                         for t, f in frases[:4])
+        st.markdown(f'<div class="asis-saber"><div class="tit">Lo que debe saber · {plural(ses, "sesión", "sesiones")}'
+                    f' con lista de asistencia</div>{html_f}</div>', unsafe_allow_html=True)
     if ses < n_actas:
         st.caption(f"Hay lista de asistencia de {ses} de las {n_actas} sesiones cargadas de este cantón.")
 
-    V = A if ver == "Todas" else A[A.cargo.map(GRUPO_CARGO) == ver]
-    R = resumen_asistencia(V)
-    filas = []
+    # 8 · Puntos por sesión, agrupados por cargo
+    color = {"presente": VERDE, "justificada": AMARILLO, "ausente": NARANJA, None: "#E9EDF0"}
+    nombre_e = {"presente": "presente", "justificada": "ausente con justificación", "ausente": "ausente",
+                None: "no aparece en la lista"}
+    fechas_ses = dict(Vp[["acta_id", "fecha"]].drop_duplicates("acta_id").values)
+    MAXP = 24
+    if len(orden_ses) > MAXP:
+        st.caption(f"Cada punto es una sesión, de la más antigua a la más reciente. Se muestran las {MAXP} más recientes.")
+    grupos_vis = {"Alcaldía": "ALCALDÍA", "Vicealcaldía": "ALCALDÍA", "Regiduría propietaria": "REGIDURÍAS PROPIETARIAS",
+                  "Regiduría suplente": "REGIDURÍAS SUPLENTES", "Sindicatura propietaria": "SINDICATURAS PROPIETARIAS",
+                  "Sindicatura suplente": "SINDICATURAS SUPLENTES"}
+    html_l, grupo_ant = [], None
     for r in R.itertuples():
-        w = lambda v: f"{100 * v / r.sesiones:.1f}%"
+        gtxt = grupos_vis.get(r.cargo, r.cargo.upper())
+        if gtxt != grupo_ant:
+            html_l.append(f'<div class="asis-grupo">{esc(gtxt)}</div>')
+            grupo_ant = gtxt
+        h = historial(r.persona)[-MAXP:]
+        ses_h = orden_ses[-MAXP:]
+        puntos = "".join(f'<i style="background:{color[e]}" title="{esc(fecha_palabras(fechas_ses.get(a, "")) if fechas_ses.get(a) else "s. f.")}: '
+                         f'{nombre_e[e]}"></i>' for a, e in zip(ses_h, h))
         extra = []
-        if r.justificada:
-            extra.append(plural(r.justificada, "justificada", "justificadas"))
+        if r.nota:
+            extra.append(r.nota)
         if r.sustituciones:
             extra.append(f"{r.sustituciones} en sustitución")
-        cargo_txt = r.cargo + (f" · {r.nota}" if r.nota else "") + (f" · {', '.join(extra)}" if extra else "")
-        filas.append(
-            f'<div class="asis-fila"><div class="asis-ini">{esc(_iniciales(r.persona))}</div>'
-            f'<div><div class="asis-nom">{esc(r.persona)}</div><div class="asis-car">{esc(cargo_txt)}</div></div>'
-            f'<div class="asis-barra" title="{r.presente} presente · {r.justificada} justificada · {r.ausente} ausente">'
-            f'<span style="width:{w(r.presente)};background:{VERDE}"></span>'
-            f'<span style="width:{w(r.justificada)};background:{AMARILLO}"></span>'
-            f'<span style="width:{w(r.ausente)};background:{NARANJA}"></span></div>'
-            f'<div class="asis-num">{r.presente} de {r.sesiones}</div></div>')
+        html_l.append(f'<div class="asis-p"><div class="n"><b>{esc(r.persona)}</b>'
+                      f'{"<span>" + esc(" · ".join(extra)) + "</span>" if extra else ""}</div>'
+                      f'<div class="d">{puntos}</div><div class="c">{r.presente} de {r.sesiones}</div></div>')
     leyenda = "".join(f'<span><i style="background:{c}"></i>{t}</span>' for t, c in
-                      [("Presente", VERDE), ("Ausente con justificación", AMARILLO), ("Ausente", NARANJA)])
-    st.markdown(f'<div class="asis-leyenda">{leyenda}</div>{"".join(filas)}', unsafe_allow_html=True)
+                      [("Presente", VERDE), ("Ausente con justificación", AMARILLO), ("Ausente", NARANJA),
+                       ("No aparece en la lista", "#E9EDF0")])
+    st.markdown(f'<div class="asis-leyenda">{leyenda}</div><div class="asis-lista">{"".join(html_l)}</div>',
+                unsafe_allow_html=True)
+
+    # 9 · Ficha de una persona
+    elegida = st.selectbox("Ver la ficha de una persona", list(R.persona), index=None,
+                           placeholder="Escoja un nombre…", key=f"asis_ficha_{canton}_{anio}_{ver}")
+    if elegida:
+        r = R[R.persona == elegida].iloc[0]
+        mismo = R[R.cargo == r.cargo]
+        prom = 100 * mismo.presente.sum() / mismo.sesiones.sum() if mismo.sesiones.sum() else 0
+        pct = round(100 * r.pct)
+        h = historial(elegida)
+        rp_ = racha_final(h, {"presente"})
+        ra_ = racha_final(h, {"ausente", "justificada"})
+        racha = (f"Racha actual: {plural(rp_, 'sesión seguida', 'sesiones seguidas')} presente" if rp_ >= 2 else
+                 f"No estuvo en las últimas {plural(ra_, 'sesión', 'sesiones')} registradas" if ra_ >= 2 else "")
+        etiqueta_grupo = r.cargo.lower().replace("ía propietaria", "ías propietarias").replace("ía suplente", "ías suplentes")
+        st.markdown(
+            f'<div class="asis-ficha"><div class="pers"><div class="asis-ini" style="width:48px;height:48px;font-size:15px">'
+            f'{esc(_iniciales(elegida))}</div><div><b>{esc(elegida)}</b><span>{esc(r.cargo)}'
+            f'{" · " + esc(r.nota) if r.nota else ""}</span></div></div>'
+            f'<div class="pct"><b>{pct} %</b><span>{r.presente} de {plural(r.sesiones, "sesión", "sesiones")}</span></div>'
+            f'<div class="comp"><div><span class="l">Esta persona</span><span class="b"><i style="width:{pct}%;background:{VERDE}">'
+            f'</i></span>{pct} %</div><div><span class="l">Promedio de {esc(etiqueta_grupo)}</span><span class="b">'
+            f'<i style="width:{prom:.0f}%;background:{AZUL}"></i></span>{prom:.0f} %</div>'
+            f'{"<p>" + esc(racha) + "</p>" if racha else ""}'
+            f'{"<p class=g>" + plural(int(r.justificada), "ausencia justificada", "ausencias justificadas") + "</p>" if r.justificada else ""}'
+            f'</div></div>', unsafe_allow_html=True)
 
     with st.expander("Ver asistencia sesión por sesión", icon=":material/calendar_month:"):
         Vg = V.copy()
