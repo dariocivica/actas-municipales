@@ -1586,22 +1586,49 @@ def filtros_explorar():
     return A, alcance, prov, anio
 
 
-def mosaico_temas(D):
-    """Mosaico: cada tema es un bloque proporcional a su cantidad de acuerdos."""
-    t = D.groupby("tema").size().sort_values(ascending=False).reset_index(name="acuerdos")
-    t["pct"] = t.acuerdos / t.acuerdos.sum() * 100
-    raiz = "Todos los temas"
+def mosaico_temas(D, alto: int = 400):
+    """Mosaico: cada tema es un bloque proporcional a sus acuerdos. Sin «Sin clasificar» y con los temas
+    de menos del 5 % juntos en «Otros», para que todos los bloques se puedan leer."""
+    V = D[D.tema != tz.SIN_CLASIFICAR]
+    if V.empty:
+        V = D
+    t = V.groupby("tema").size().sort_values(ascending=False).reset_index(name="acuerdos")
+    total = int(t.acuerdos.sum())
+    t["pct"] = t.acuerdos / total * 100
+    chicos = t[t.pct < 5] if len(t) > 4 else t.iloc[0:0]
+    if len(chicos) >= 2:
+        t = pd.concat([t[t.pct >= 5], pd.DataFrame([{"tema": "Otros", "acuerdos": int(chicos.acuerdos.sum()),
+                                                     "pct": chicos.pct.sum()}])], ignore_index=True)
+        detalle_otros = "<br>".join(f"{x} ({v})" for x, v in zip(chicos.tema, chicos.acuerdos))
+        st.session_state["_otros_temas"] = ", ".join(f"{x} ({v})" for x, v in zip(chicos.tema, chicos.acuerdos))
+    else:
+        detalle_otros = ""
+        st.session_state["_otros_temas"] = ""
+    raiz = " "
     textos = [""] + [f"<b>{x}</b><br>{v} acuerdo{'s' if v != 1 else ''} · {p:.0f} %"
                      for x, v, p in zip(t.tema, t.acuerdos, t.pct)]
+    hover = [""] + [(f"<b>Otros temas</b><br>{detalle_otros}" if x == "Otros" else txt)
+                    for x, txt in zip(t.tema, textos[1:])]
+    colores = ["#FFFFFF"] + ["#B8C4CC" if x == "Otros" else color_tema(x) for x in t.tema]
     fig = go.Figure(go.Treemap(
-        labels=[raiz] + list(t.tema), parents=[""] + [raiz] * len(t), values=[int(t.acuerdos.sum())] + list(t.acuerdos),
-        branchvalues="total", text=textos, texttemplate="%{text}",
-        marker=dict(colors=["#FFFFFF"] + [color_tema(x) for x in t.tema], line=dict(color="white", width=3),
-                    cornerradius=8),
+        labels=[raiz] + list(t.tema), parents=[""] + [raiz] * len(t), values=[total] + list(t.acuerdos),
+        branchvalues="total", text=textos, texttemplate="%{text}", customdata=hover,
+        marker=dict(colors=colores, line=dict(color="white", width=3), cornerradius=8,
+                    pad=dict(t=0, l=0, r=0, b=0)),
         textfont=dict(size=15, family="Figtree, sans-serif"), textposition="top left",
-        hovertemplate="%{text}<extra></extra>", tiling=dict(pad=2), pathbar=dict(visible=False), sort=True))
-    fig.update_layout(height=430, margin=dict(l=0, r=0, t=0, b=0))
-    return fig, list(t.tema)
+        hovertemplate="%{customdata}<extra></extra>", tiling=dict(pad=3), pathbar=dict(visible=False), sort=True))
+    fig.update_layout(height=alto, margin=dict(l=0, r=0, t=0, b=0))
+    return fig, [x for x in t.tema if x != "Otros"]
+
+
+def nota_sin_clasificar(D):
+    otros = st.session_state.get("_otros_temas")
+    if otros:
+        st.caption(f"**Otros:** {otros}")
+    n = int((D.tema == tz.SIN_CLASIFICAR).sum())
+    if n:
+        st.caption(f"{plural(n, 'acuerdo', 'acuerdos')} sin clasificar ({round(100 * n / len(D))} %) no aparecen en "
+                   "el mosaico. Si son muchos, conviene agregar palabras clave al tesauro.")
 
 
 def lista_temas(D):
@@ -1686,19 +1713,16 @@ def pagina_explorar():
     with c1:
         with st.container(border=True):
             titulo_ayuda("¿Sobre qué se decide?",
-                         "Cada bloque es un **tema** del tesauro: mientras más grande, más acuerdos tiene. "
-                         "**Toque un tema** para ver solo sus acuerdos en toda la página. Con «Lista» los ve en orden.")
+                         "Cada bloque es un **tema** del tesauro: mientras más grande, más acuerdos tiene. Los temas "
+                         "con menos del 5 % se juntan en **Otros**. Para ver solo un tema, use el filtro **Tema** de "
+                         "arriba o toque una fila en «Lista».")
             vista_t = st.segmented_control("Vista de temas", ["Mosaico", "Lista"], default="Mosaico",
                                            key="vista_temas", label_visibility="collapsed") or "Mosaico"
             if vista_t == "Mosaico":
-                fig_m, temas_m = mosaico_temas(A)
+                fig_m, temas_m = mosaico_temas(A, alto=400)
                 st.plotly_chart(fig_m, width="stretch", config={"displayModeBar": False, "staticPlot": True},
                                 key="g_mosaico")
-                actual = st.session_state.get("f_tema", "Todos")
-                st.session_state["pills_tema"] = actual if actual in temas_m else None
-                st.pills("Filtrar por tema", temas_m, key="pills_tema", label_visibility="collapsed",
-                         on_change=lambda: st.session_state.__setitem__(
-                             "f_tema", st.session_state.get("pills_tema") or "Todos"))
+                nota_sin_clasificar(A)
             else:
                 L = lista_temas(A)
                 st.dataframe(L, hide_index=True, width="stretch", key="g_lista", height=min(36 * len(L) + 40, 430),
@@ -1708,14 +1732,15 @@ def pagina_explorar():
                                             "acuerdos": st.column_config.NumberColumn("Acuerdos", width="small"),
                                             "porcentaje": st.column_config.ProgressColumn(
                                                 "Porcentaje", format="%.0f %%", min_value=0, max_value=100)})
-            st.caption("Toque un tema para ver solo sus acuerdos en toda la página.")
+            if vista_t == "Lista":
+                st.caption("Toque un tema para ver solo sus acuerdos en toda la página.")
     with c2:
         with st.container(border=True):
             titulo_ayuda("¿Dónde se decide?",
                          "Cada zona es un **cantón**. Mientras más oscuro, más acuerdos tomó. Pase el dedo o el "
                          "mouse sobre un cantón para ver su tema principal. Con «Tema más frecuente» cada cantón "
                          "se pinta con el color de su tema principal.")
-            mapa(A, alto=460)
+            mapa(A, alto=400)
     with st.container(border=True):
         titulo_ayuda("Acuerdos por mes",
                      "Cuántos acuerdos se tomaron cada mes. El número sobre cada barra es la cantidad. Con "
@@ -1896,10 +1921,10 @@ def pagina_canton():
             with c1, st.container(border=True):
                 titulo_ayuda("Temas del cantón",
                              "Cada bloque es un tema: mientras más grande, más acuerdos tomó el concejo sobre ese tema.")
-                fig_m, _ = mosaico_temas(P[P.tema != tz.SIN_CLASIFICAR] if (P.tema != tz.SIN_CLASIFICAR).any() else P)
-                fig_m.update_layout(height=360)
+                fig_m, _ = mosaico_temas(P, alto=340)
                 st.plotly_chart(fig_m, width="stretch", config={"displayModeBar": False, "staticPlot": True},
                                 key="g_mosaico_canton")
+                nota_sin_clasificar(P)
             with c2, st.container(border=True):
                 titulo_ayuda("¿En qué se diferencia del país?",
                              "Compara cuánto pesa cada tema en este cantón con el promedio de los demás cantones. "
