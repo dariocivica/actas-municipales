@@ -67,8 +67,7 @@ pio.templates.default = "plotly_white+civica"
 st.set_page_config(page_title="Acuerdos municipales · Cívica", page_icon=str(ASSETS / "civica_marca.png"),
                    layout="wide", initial_sidebar_state="auto")
 try:
-    st.logo(str(ASSETS / "civica_logo.png"), icon_image=str(ASSETS / "civica_marca.png"), size="large",
-            link="https://civicacr.com")
+    st.logo(str(ASSETS / "civica_logo.png"), size="large", link="https://civicacr.com")
 except Exception:
     pass
 
@@ -76,13 +75,13 @@ st.markdown(f"""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap');
 html, body, .stApp, [class*="css"], button, input, textarea, select, .stMarkdown {{ font-family: 'Figtree', sans-serif; }}
-.block-container {{ padding-top: 1.4rem; max-width: 1280px; }}
+.block-container {{ padding-top: 4.4rem; max-width: 1280px; }}
 h1, h2, h3, h4 {{ font-family: 'Figtree', sans-serif; font-weight: 800 !important; color: {AZUL}; letter-spacing: -.01em; }}
 section[data-testid="stSidebar"] {{ background: {AIRE}; }}
 section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
 
 .hero {{ position: relative; overflow: hidden; background: {AZUL}; color: #fff; border-radius: 26px;
-        padding: 34px 38px 36px; margin: 0 0 18px; min-height: 190px; }}
+        padding: 30px 38px 32px; margin: 0 0 18px; min-height: 170px; }}
 .hero h1 {{ color: #fff !important; font-size: clamp(28px, 4vw, 46px); line-height: 1.04; margin: 0 0 10px;
            max-width: 15ch; padding: 0; }}
 .hero p {{ color: #D5E3EC; font-size: 17px; max-width: 54ch; margin: 0 0 16px; line-height: 1.5; }}
@@ -121,6 +120,22 @@ section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
 .stButton button, .stDownloadButton button {{ border-radius: 999px; font-weight: 600; }}
 [data-testid="stVerticalBlockBorderWrapper"] {{ border-radius: 20px; }}
 .pie {{ color: {GRIS_TEXTO}; font-size: 13px; text-align: center; margin: 30px 0 10px; }}
+.hero .etiqueta {{ font-size: 14px; font-weight: 700; color: #C9DBE6; margin-bottom: 6px; }}
+.st-key-barra_superior {{ margin: -6px 0 6px; }}
+.st-key-barra_filtros {{ background: {AIRE}; border-radius: 20px; padding: 14px 18px 4px; margin: 0 0 18px; }}
+.filtros-titulo {{ font-weight: 800; font-size: 15px; margin-bottom: -6px; }}
+.st-key-invitacion, .st-key-llevelo {{ background: {AIRE}; border-radius: 20px; padding: 18px 22px; margin: 8px 0 18px; }}
+.st-key-invitacion h4 {{ margin-top: 0; }}
+.guia-banda {{ height: 150px; border-radius: 20px; display: flex; align-items: center; justify-content: center;
+              margin-bottom: 18px; position: relative; overflow: hidden; }}
+.guia-icono {{ width: 88px; height: 88px; border-radius: 26px; background: #fff; display: grid; place-items: center; }}
+.guia-paso {{ color: {VERDE}; font-weight: 700; font-size: 14px; margin-bottom: 4px; }}
+.guia-titulo {{ font-weight: 800; font-size: 28px; line-height: 1.12; color: {AZUL}; margin-bottom: 8px; }}
+.guia-texto {{ font-size: 17px; line-height: 1.55; color: #3D5A6E; min-height: 80px; }}
+.guia-puntos {{ display: flex; gap: 7px; margin: 18px 0 8px; }}
+.guia-puntos .punto {{ width: 10px; height: 10px; border-radius: 999px; background: #D5DCE1; }}
+.guia-puntos .punto.activo {{ width: 32px; background: {AZUL}; }}
+[data-testid="stPopoverButton"] {{ min-height: 0; }}
 .solo-movil {{ display: none; }}
 [data-testid="stDataFrame"], [data-testid="stDataEditor"] {{ max-width: 100%; }}
 
@@ -131,12 +146,15 @@ section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
 }}
 /* Teléfonos */
 @media (max-width: 640px) {{
-  .block-container {{ padding: 0.8rem 0.9rem 2rem !important; }}
+  .block-container {{ padding: 4rem 0.9rem 2rem !important; }}
   .hero {{ border-radius: 20px; padding: 22px 20px 24px; min-height: 0; margin-bottom: 12px; }}
   .hero h1 {{ font-size: 28px; max-width: none; }}
   .hero p {{ font-size: 15px; margin-bottom: 12px; }}
   .hero .chip {{ font-size: 12px; padding: 4px 10px; }}
   .hero svg {{ width: 55%; right: -20px; bottom: -10px; opacity: .25; }}
+  .st-key-barra_filtros {{ padding: 12px 12px 2px; border-radius: 16px; }}
+  .guia-titulo {{ font-size: 24px; }}
+  .guia-texto {{ font-size: 16px; min-height: 0; }}
   .solo-movil {{ display: block; background: {AIRE}; border-radius: 14px; padding: 10px 14px; font-size: 14px;
                  margin: 0 0 12px; color: {AZUL}; }}
   .kpis {{ grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }}
@@ -249,7 +267,9 @@ df_todos["anio"] = df_todos["fecha"].fillna("").str[:4]
 df = df_todos[df_todos.estado == "publicada"].copy()
 PENDIENTES = actas_todas[actas_todas.estado == "borrador"]
 APP_URL = os.getenv("APP_URL", "https://acuerdosmunicipalescostarica.streamlit.app").rstrip("/")
-CANTON_URL = st.query_params.get("canton", "")
+CANTON_URL = st.query_params.get("canton", "") or st.session_state.get("canton_enlace", "")
+if CANTON_URL:
+    st.session_state.canton_enlace = CANTON_URL
 orden_temas = df_todos.tema.value_counts().index.tolist()
 
 
@@ -298,32 +318,15 @@ def color_tema(t):
     return COLOR_TEMA.get(t, SIN_COLOR)
 
 
-# ------------------------------------------------------------------ Barra lateral: filtros y acceso
-with st.sidebar:
-    st.markdown("### Filtros")
-    if df.empty:
-        st.caption("Los filtros aparecen cuando haya acuerdos cargados.")
-        prov = cant = tema = anio = "Todos"
-        q = ""
-    else:
-        prov = st.selectbox("Provincia", ["Todas"] + [p for p in PROVINCIAS if p in set(df.provincia)])
-        base_p = df if prov == "Todas" else df[df.provincia == prov]
-        opciones_cant = ["Todos"] + sorted(base_p.canton.unique(), key=norm)
-        cant = st.selectbox("Cantón", opciones_cant,
-                            index=opciones_cant.index(CANTON_URL) if CANTON_URL in opciones_cant else 0)
-        tema = st.selectbox("Tema", ["Todos"] + sorted(df.tema.unique(), key=norm))
-        anios = sorted([a for a in df.anio.unique() if a.isdigit()], reverse=True)
-        anio = st.selectbox("Año", ["Todos"] + anios)
-        q = st.text_input("Buscar palabras", placeholder="Ej.: puente, patente, agua")
-
-    st.divider()
-    st.markdown("### Acceso del equipo")
+# ------------------------------------------------------------------ Barra superior, ayuda y guía
+def panel_equipo():
+    """Contenido del botón «Equipo»: ingreso con usuario y contraseña, o datos de la sesión."""
     u = usuario_actual()
     if modo_abierto():
         st.caption("Modo local sin usuarios: todas las funciones están abiertas.")
     elif u:
-        st.success(f"**{u['nombre']}**  \n{nombre_rol(u['rol'])}", icon=":material/verified_user:")
-        if u["usuario"] != "admin" or HAY_USUARIOS and u.get("de_base"):
+        st.markdown(f"**{u['nombre']}**  \n{nombre_rol(u['rol'])}")
+        if u["usuario"] != "admin":
             with st.expander("Cambiar mi contraseña"):
                 with st.form("mi_clave", clear_on_submit=True, border=False):
                     actual = st.text_input("Contraseña actual", type="password")
@@ -348,13 +351,13 @@ with st.sidebar:
         if _t.time() < bloqueo:
             st.warning(f"Demasiados intentos. Espere {int(bloqueo - _t.time())} segundos.")
         else:
+            st.caption("Solo para el equipo que administra la plataforma. Para consultar no necesita usuario.")
             with st.form("ingreso", border=False):
                 usr = st.text_input("Usuario", placeholder="Su usuario")
                 pwd = st.text_input("Contraseña", type="password")
                 entrar = st.form_submit_button("Entrar", type="primary", width="stretch", icon=":material/login:")
             if entrar and usr and pwd:
                 import hmac as _hmac
-                datos = None
                 if usr.strip().lower() == "admin" and CLAVE_MAESTRA and _hmac.compare_digest(pwd, CLAVE_MAESTRA):
                     datos = {"usuario": "admin", "nombre": "Administración principal", "rol": "admin"}
                 else:
@@ -370,40 +373,98 @@ with st.sidebar:
                         st.session_state.bloqueo_hasta = _t.time() + 60
                         st.session_state.intentos = 0
                     st.error("Usuario o contraseña incorrectos.")
-            st.caption("Solo para el equipo que administra la plataforma. Para consultar no necesita usuario.")
-    st.caption(f"IA: {ia.descripcion()}  \nBase de datos: {'nube' if almacen.es_nube() else 'local'}")
+    st.caption(f"IA: {ia.descripcion()} · Base de datos: {'nube' if almacen.es_nube() else 'local'}")
 
-# Filtrado
-if df.empty:
-    A = df
-else:
-    A = df if prov == "Todas" else df[df.provincia == prov]
-    if cant != "Todos":
-        A = A[A.canton == cant]
-    if tema != "Todos":
-        A = A[A.tema == tema]
-    if anio != "Todos":
-        A = A[A.anio == anio]
-    if q:
-        nq = norm(q)
-        A = A[(A.titulo + " " + A.texto + " " + A.subtema).map(norm).str.contains(nq, regex=False)]
 
-alcance_txt = " · ".join(x for x in [
-    cant if cant != "Todos" else (prov if prov not in ("Todas", "Todos") else "Todo el país"),
-    tema if tema != "Todos" else "", anio if anio != "Todos" else "", f'"{q}"' if q else ""] if x)
+def abrir_guia():
+    st.session_state.guia_abierta = True
+    st.session_state.guia_paso = 0
 
-# ------------------------------------------------------------------ Cabecera
-n_cant = df.canton.nunique() if not df.empty else 0
-n_total = f"{len(df):,}".replace(",", ".")
-st.markdown(f"""<div class="hero">
-<h1>Acuerdos municipales de Costa Rica</h1>
-<p>Qué deciden los concejos municipales, sobre qué temas y dónde. Las actas se leen con inteligencia
-artificial y cada acuerdo se clasifica con el tesauro de Cívica.</p>
-<span class="chip">{n_total} acuerdos</span><span class="chip">{n_cant} cantones</span>
-<span class="chip">Vista: {esc(alcance_txt)}</span>
-{ARCOS}</div>
-<div class="solo-movil">☰ Para filtrar por cantón, tema o año, o para ingresar como equipo, toque la flecha
-<b>»</b> arriba a la izquierda.</div>""", unsafe_allow_html=True)
+
+def cerrar_guia():
+    st.session_state.guia_abierta = False
+
+
+def barra_superior():
+    """Botones «¿Cómo funciona?» y «Equipo», arriba a la derecha de cada sección."""
+    u = usuario_actual()
+    with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center",
+                      key="barra_superior"):
+        st.button("¿Cómo funciona?", icon=":material/help:", on_click=abrir_guia, key="btn_guia")
+        etiqueta = u["nombre"].split()[0] if u else "Equipo"
+        with st.popover(etiqueta, icon=":material/verified_user:" if u else ":material/lock:",
+                        type="tertiary", key="pop_equipo"):
+            panel_equipo()
+    if st.session_state.get("guia_abierta"):
+        guia()
+
+
+def titulo_ayuda(texto: str, ayuda: str, nivel: int = 4):
+    """Título de una sección con el ícono ⓘ que explica qué muestra."""
+    with st.container(horizontal=True, vertical_alignment="center", gap="small"):
+        st.markdown(f"{'#' * nivel} {texto}")
+        with st.popover("", icon=":material/info:", type="tertiary", help="¿Qué muestra esto?"):
+            st.markdown(ayuda)
+
+
+def cabecera(etiqueta: str, titulo: str, texto: str):
+    st.markdown(f'<div class="hero"><div class="etiqueta">{esc(etiqueta)}</div><h1>{esc(titulo)}</h1>'
+                f'<p>{esc(texto)}</p>{ARCOS}</div>', unsafe_allow_html=True)
+
+
+ICONOS_GUIA = {
+    "lupa": '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
+    "lugar": '<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>',
+    "chat": '<path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12h5"/>',
+    "info": '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
+    "arcos": '<path d="M3 21v-7a5 5 0 0 1 10 0v7"/><path d="M11 21v-5a5 5 0 0 1 10 0v5"/>',
+}
+PASOS_GUIA = [
+    ("arcos", AZUL, "¡Le damos la bienvenida!",
+     "Aquí puede conocer qué deciden los concejos municipales de Costa Rica, sobre qué temas y dónde. "
+     "En un minuto le mostramos cómo usarla."),
+    ("lupa", VERDE, "Explore el país",
+     "En «Explorar» verá los temas más frecuentes, el mapa de cantones y los acuerdos por mes. "
+     "Use los filtros para elegir provincia, cantón, tema o año."),
+    ("lugar", AMARILLO, "Conozca su cantón",
+     "En «Mi cantón» escoja su cantón para ver su perfil, en qué se diferencia del resto del país, "
+     "descargar un informe en PDF y compartirlo en redes."),
+    ("chat", NARANJA, "Pregúntele a las actas",
+     "Escriba una pregunta con sus palabras, por ejemplo «¿qué se ha decidido sobre agua en Acosta?». "
+     "La IA responde citando cada acuerdo para que pueda verificarlo."),
+    ("info", "#2C6A8C", "Datos abiertos y ayuda",
+     "En «Datos» descargue toda la información en Excel o CSV. Si tiene dudas, toque el ícono ⓘ junto a "
+     "cada título. Vuelva a ver esta guía con «¿Cómo funciona?»."),
+]
+
+
+@st.dialog("Guía rápida", width="medium", on_dismiss=cerrar_guia)
+def guia():
+    i = min(st.session_state.get("guia_paso", 0), len(PASOS_GUIA) - 1)
+    icono, color, titulo, texto = PASOS_GUIA[i]
+    puntos = "".join(f'<span class="punto{" activo" if n == i else ""}"></span>' for n in range(len(PASOS_GUIA)))
+    st.markdown(f"""<div class="guia-banda" style="background:{color}">
+<div class="guia-icono"><svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="{AZUL}" stroke-width="2"
+stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{ICONOS_GUIA[icono]}</svg></div></div>
+<div class="guia-paso">Paso {i + 1} de {len(PASOS_GUIA)}</div>
+<div class="guia-titulo">{titulo}</div>
+<div class="guia-texto">{texto}</div>
+<div class="guia-puntos">{puntos}</div>""", unsafe_allow_html=True)
+    with st.container(horizontal=True, vertical_alignment="center"):
+        if st.button("Saltar la guía", type="tertiary", key="guia_saltar"):
+            cerrar_guia()
+            st.rerun()
+        st.space("stretch")
+        if i > 0 and st.button("Atrás", key="guia_atras"):
+            st.session_state.guia_paso = i - 1
+            st.rerun(scope="fragment")
+        ultimo = i == len(PASOS_GUIA) - 1
+        if st.button("Empezar" if ultimo else "Siguiente", type="primary", key="guia_siguiente"):
+            if ultimo:
+                cerrar_guia()
+                st.rerun()
+            st.session_state.guia_paso = i + 1
+            st.rerun(scope="fragment")
 
 
 # ------------------------------------------------------------------ Gráficos reutilizables
@@ -488,7 +549,7 @@ def _anillos(geom):
     return xs, ys
 
 
-def mapa(D):
+def mapa(D, alto=560):
     """Mapa de cantones dibujado sin depender de servicios de mapas externos."""
     geo = geo_cantones()
     con_mapa = {f["id"] for f in geo["features"]}
@@ -527,7 +588,7 @@ def mapa(D):
                                                            y=-0.02, yanchor="top"))))
     fig.update_xaxes(visible=False)
     fig.update_yaxes(visible=False, scaleanchor="x", scaleratio=1.015)
-    fig.update_layout(height=560, margin=dict(l=0, r=0, t=0, b=60), hovermode="closest",
+    fig.update_layout(height=alto, margin=dict(l=0, r=0, t=0, b=60), hovermode="closest",
                       legend=dict(orientation="h", x=0, y=-0.02, yanchor="top", title_text=""))
     st.plotly_chart(fig, width="stretch", config={"displayModeBar": False, "scrollZoom": False,
                                                   "responsive": True}, key="grafico_1")
@@ -569,12 +630,12 @@ def analisis_ia(D, alcance, clave, enfoque=""):
 
 
 def bienvenida():
-    st.markdown("## Bienvenida")
-    st.write("Todavía no hay acuerdos cargados. Así se empieza:")
-    pasos = [(AZUL, "Entre a **Administrar** con la contraseña (barra lateral)."),
-             (VERDE, "En **Tesauro**, pegue sus temas y guárdelos."),
-             (AMARILLO, "En **Cargar actas**, suba los PDF o Word de las actas."),
-             (NARANJA, "Vuelva aquí: verá el resumen, el mapa y el perfil de cada cantón.")]
+    st.markdown("### Todavía no hay acuerdos publicados")
+    st.write("Así se empieza:")
+    pasos = [(AZUL, "Toque **Equipo**, arriba a la derecha, y entre con su usuario."),
+             (VERDE, "En **Administrar › Tesauro**, pegue sus temas y guárdelos."),
+             (AMARILLO, "En **Administrar › Cargar actas**, suba los PDF o Word de las actas."),
+             (NARANJA, "Apruébelas en **Revisión**: aparecerán aquí, en el mapa y en cada cantón.")]
     for i, (c, t) in enumerate(pasos, 1):
         t_html = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", t)
         st.markdown(f'<div class="paso"><div class="n" style="background:{c}">{i}</div><div>{t_html}</div></div>',
@@ -586,7 +647,7 @@ def imagen_historia(canton, provincia, n, sesiones, pct, temas_top, periodo, url
     return tarjeta.generar(canton, provincia, n, sesiones, pct, list(temas_top), periodo, url)
 
 
-def bloque_compartir(canton: str, P: pd.DataFrame, clave: str):
+def bloque_compartir(canton: str, P: pd.DataFrame, clave: str, anio: str = "Todos"):
     """Imagen para historias y botones para compartir directamente, sin descargar."""
     validos = P[P.tema != tz.SIN_CLASIFICAR]
     temas_top = tuple(validos.tema.value_counts().head(5).items())
@@ -616,305 +677,276 @@ def bloque_compartir(canton: str, P: pd.DataFrame, clave: str):
             st.image(png, width=170)
 
 
-# ------------------------------------------------------------------ Pestañas
-tabs = st.tabs([":material/space_dashboard: Resumen", ":material/map: Mapa",
-                ":material/location_on: Perfil del cantón", ":material/compare_arrows: Comparar",
-                ":material/forum: Pregúntele a las actas", ":material/list_alt: Acuerdos",
-                ":material/dataset: Datos abiertos", ":material/info: Acerca de", ":material/settings: Administrar"])
+# ------------------------------------------------------------------ Secciones (páginas)
+def filtros_explorar():
+    """Barra horizontal de filtros. Devuelve los acuerdos filtrados y la descripción de la vista."""
+    # En el teléfono los filtros van plegados para no ocupar toda la pantalla
+    if st.session_state.get("dispositivo") == "Teléfono":
+        caja = st.expander("Filtrar por provincia, cantón, tema o año", icon=":material/tune:")
+    else:
+        caja = st.container(key="barra_filtros")
+    with caja:
+        if st.session_state.get("dispositivo") != "Teléfono":
+            st.markdown('<div class="filtros-titulo">Filtrar</div>', unsafe_allow_html=True)
+        c1, c2, c3, c4, c5 = st.columns([1, 1, 1.2, 0.8, 1.6])
+        prov = c1.selectbox("Provincia", ["Todas"] + [p for p in PROVINCIAS if p in set(df.provincia)])
+        base_p = df if prov == "Todas" else df[df.provincia == prov]
+        opciones_cant = ["Todos"] + sorted(base_p.canton.unique(), key=norm)
+        cant = c2.selectbox("Cantón", opciones_cant,
+                            index=opciones_cant.index(CANTON_URL) if CANTON_URL in opciones_cant else 0)
+        tema = c3.selectbox("Tema", ["Todos"] + sorted(df.tema.unique(), key=norm))
+        anios = sorted([a for a in df.anio.unique() if a.isdigit()], reverse=True)
+        anio = c4.selectbox("Año", ["Todos"] + anios)
+        q = c5.text_input("Buscar palabras", placeholder="Por ejemplo: puente, patente, agua")
+    A = base_p
+    if cant != "Todos":
+        A = A[A.canton == cant]
+    if tema != "Todos":
+        A = A[A.tema == tema]
+    if anio != "Todos":
+        A = A[A.anio == anio]
+    if q:
+        nq = norm(q)
+        A = A[(A.titulo + " " + A.texto + " " + A.subtema).map(norm).str.contains(nq, regex=False)]
+    alcance = " · ".join(x for x in [
+        cant if cant != "Todos" else (prov if prov != "Todas" else "Todo el país"),
+        tema if tema != "Todos" else "", anio if anio != "Todos" else "", f'"{q}"' if q else ""] if x)
+    return A, alcance, prov, anio
 
-# ---------- Resumen
-with tabs[0]:
+
+def pagina_explorar():
+    barra_superior()
+    cabecera("Explorar", "¿Qué deciden los concejos municipales?",
+             "Vea sobre qué temas se toman acuerdos y en qué cantones. Use los filtros para acotar.")
     if df.empty:
         bienvenida()
-    else:
-        sesiones = A[["canton", "sesion", "acta_id"]].drop_duplicates().shape[0]
-        tarjetas([
-            ("📄", f"{len(A):,}".replace(",", "."), "acuerdos", AZUL),
-            ("🗓️", sesiones, "sesiones analizadas", VERDE),
-            ("📍", A.canton.nunique(), "cantones", AMARILLO),
-            ("✅", f"{round(100 * A.firme.mean()) if len(A) else 0}%", "acuerdos en firme", NARANJA),
-            ("🏷️", (A[A.tema != tz.SIN_CLASIFICAR].tema.mode().iat[0]
-                    if (A.tema != tz.SIN_CLASIFICAR).any() else "—"), "tema más frecuente", AZUL),
-        ])
-        if A.empty:
-            st.info("No hay acuerdos con estos filtros. Pruebe quitando alguno en la barra lateral.")
-        else:
-            c1, c2 = st.columns([3, 2], gap="large")
-            with c1:
-                with st.container(border=True):
-                    st.markdown("#### ¿Sobre qué se decide?")
-                    st.plotly_chart(barras_temas(A), width="stretch", config={"displayModeBar": False}, key="grafico_2")
-            with c2:
-                with st.container(border=True):
-                    st.markdown("#### Cantones con más acuerdos")
-                    cc = A.canton.value_counts().head(10).sort_values().reset_index()
-                    cc.columns = ["canton", "acuerdos"]
-                    fig = px.bar(cc, x="acuerdos", y="canton", orientation="h", text="acuerdos",
-                                 color_discrete_sequence=[VERDE])
-                    fig.update_traces(textposition="outside", cliponaxis=False, marker_cornerradius=6)
-                    fig.update_layout(height=max(300, 38 * len(cc) + 40), xaxis_visible=False, yaxis_title=None)
-                    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key="grafico_cantones")
-            with st.container(border=True):
-                st.markdown("#### Acuerdos por mes")
-                linea_tiempo(A, "resumen")
-            st.markdown("#### Análisis con IA")
-            analisis_ia(A, alcance_txt, f"ia_resumen_{alcance_txt}")
-
-# ---------- Mapa
-with tabs[1]:
-    if df.empty:
-        st.info("El mapa aparece cuando haya acuerdos cargados.")
-    else:
-        st.markdown("### ¿Dónde se han tomado estos acuerdos?")
-        st.caption("El mapa responde a los filtros de la barra lateral. Por ejemplo, escoja un tema para ver "
-                   "en qué cantones se ha decidido sobre él.")
-        mapa(A)
+        return
+    A, alcance, prov, anio = filtros_explorar()
+    sesiones = A[["canton", "sesion", "acta_id"]].drop_duplicates().shape[0]
+    validos = A[A.tema != tz.SIN_CLASIFICAR]
+    tarjetas([
+        ("📄", f"{len(A):,}".replace(",", "."), "acuerdos", AZUL),
+        ("🗓️", sesiones, "sesiones analizadas", VERDE),
+        ("📍", A.canton.nunique(), "cantones con información", AMARILLO),
+        ("🏷️", validos.tema.mode().iat[0] if len(validos) else "—", "tema más frecuente", NARANJA),
+    ])
+    if A.empty:
+        st.info("No hay acuerdos con estos filtros. Pruebe quitando alguno.", icon=":material/filter_alt_off:")
+        return
+    c1, c2 = st.columns(2, gap="large")
+    with c1:
+        with st.container(border=True):
+            titulo_ayuda("¿Sobre qué se decide?",
+                         "Cantidad de acuerdos de cada **tema** del tesauro, según los filtros que eligió. "
+                         "La barra más larga es el tema sobre el que más se decidió.")
+            st.plotly_chart(barras_temas(A), width="stretch", config={"displayModeBar": False}, key="g_temas")
+    with c2:
+        with st.container(border=True):
+            titulo_ayuda("¿Dónde se decide?",
+                         "Cada zona es un **cantón**. Mientras más oscuro, más acuerdos tomó. Pase el dedo o el "
+                         "mouse sobre un cantón para ver su tema principal. Con «Tema más frecuente» cada cantón "
+                         "se pinta con el color de su tema principal.")
+            mapa(A, alto=460)
+    with st.container(border=True):
+        titulo_ayuda("Acuerdos por mes",
+                     "Cuántos acuerdos se tomaron cada mes. Con «Por tema» la barra se divide en colores, uno por "
+                     "tema. Los meses vacíos pueden ser meses sin actas cargadas.")
+        linea_tiempo(A, "explorar")
+    with st.expander("Ver la tabla de cantones y temas", icon=":material/grid_on:"):
         H = df if prov == "Todas" else df[df.provincia == prov]
         H = H if anio == "Todos" else H[H.anio == anio]
+        st.caption("Cada celda indica cuántos acuerdos tomó un cantón sobre un tema.")
+        piv = pd.crosstab(H.canton, H.tema)
+        piv = piv.loc[piv.sum(axis=1).sort_values(ascending=False).index,
+                      piv.sum().sort_values(ascending=False).index]
+        fig = px.imshow(piv, text_auto=True, aspect="auto", color_continuous_scale=ESCALA,
+                        labels=dict(x="Tema", y="Cantón", color="Acuerdos"))
+        fig.update_layout(height=max(320, 34 * len(piv) + 170), coloraxis_showscale=False)
+        fig.update_xaxes(side="top", tickangle=-40, tickfont=dict(size=12))
+        fig.update_yaxes(tickfont=dict(size=12))
+        fig.update_traces(textfont=dict(size=12))
+        st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key="g_calor")
+    titulo_ayuda("Análisis con IA",
+                 "La inteligencia artificial lee los acuerdos de esta vista y escribe un resumen en lenguaje "
+                 "sencillo. Está disponible para el equipo con sesión iniciada.")
+    analisis_ia(A, alcance, f"ia_explorar_{alcance}")
+    with st.container(key="invitacion"):
+        c1, c2 = st.columns([3, 1], vertical_alignment="center")
+        c1.markdown("#### ¿Quiere ver un cantón en detalle?\nEn «Mi cantón» encuentra su perfil, el informe en PDF "
+                    "y la imagen para compartir en redes.")
+        c2.page_link(PAGINA_CANTON, label="Ir a Mi cantón", icon=":material/arrow_forward:")
+
+
+def pagina_canton():
+    barra_superior()
+    cabecera("Mi cantón", "Conozca a su municipalidad",
+             "Escoja su cantón para ver qué decide su concejo municipal, descargar un informe y compartirlo.")
+    if df.empty:
+        st.info("Todavía no hay actas publicadas.")
+        return
+    lista_c = sorted(df.canton.unique(), key=norm)
+    mas = df.canton.value_counts().index[0]
+    defecto = CANTON_URL if CANTON_URL in lista_c else mas
+    c1, c2 = st.columns([3, 1])
+    elegido = c1.selectbox("Su cantón", lista_c, index=lista_c.index(defecto), key="canton_elegido")
+    anios = sorted([a for a in df[df.canton == elegido].anio.unique() if a.isdigit()], reverse=True)
+    anio = c2.selectbox("Año", ["Todos"] + anios, key="anio_canton")
+    if elegido != CANTON_URL:
+        st.query_params["canton"] = elegido  # la dirección queda lista para compartir
+    evento("consulta_canton", elegido, una_vez=True)
+    P = df[df.canton == elegido]
+    resto = df[df.canton != elegido]
+    if anio != "Todos":
+        P, resto = P[P.anio == anio], resto[resto.anio == anio]
+    ultima = P.fecha[P.fecha != ""].max() if (P.fecha != "").any() else "—"
+    st.markdown(f'<div class="perfil"><h2>{esc(elegido)}</h2><div class="prov">Provincia de '
+                f'{esc(provincia_de(elegido))}{" · " + esc(anio) if anio != "Todos" else ""}</div></div>',
+                unsafe_allow_html=True)
+    tarjetas([
+        ("📄", len(P), "acuerdos", AZUL),
+        ("🗓️", P[["sesion", "acta_id"]].drop_duplicates().shape[0], "sesiones", VERDE),
+        ("🕒", ultima, "última sesión cargada", AMARILLO),
+        ("✅", f"{round(100 * P.firme.mean()) if len(P) else 0}%", "acuerdos en firme", NARANJA),
+    ])
+    if P.empty:
+        st.info("No hay acuerdos de este cantón en el año elegido.")
+        return
+    c1, c2 = st.columns(2, gap="large")
+    with c1:
         with st.container(border=True):
-            st.markdown("#### Cantones y temas")
-            st.caption("Cada celda indica cuántos acuerdos tomó un cantón sobre un tema.")
-            piv = pd.crosstab(H.canton, H.tema)
-            piv = piv.loc[piv.sum(axis=1).sort_values(ascending=False).index,
-                          piv.sum().sort_values(ascending=False).index]
-            fig = px.imshow(piv, text_auto=True, aspect="auto", color_continuous_scale=ESCALA,
-                            labels=dict(x="Tema", y="Cantón", color="Acuerdos"))
-            fig.update_layout(height=max(320, 34 * len(piv) + 170), coloraxis_showscale=False)
-            fig.update_xaxes(side="top", tickangle=-40, tickfont=dict(size=12))
-            fig.update_yaxes(tickfont=dict(size=12))
-            fig.update_traces(textfont=dict(size=12))
-            st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key="grafico_4")
+            titulo_ayuda("Temas del cantón",
+                         "Los temas sobre los que más decidió el concejo de este cantón, como porcentaje del total "
+                         "de sus acuerdos.")
+            st.plotly_chart(dona_temas(P), width="stretch", config={"displayModeBar": False}, key="g_dona")
+    with c2:
+        with st.container(border=True):
+            titulo_ayuda("Comparado con el resto del país",
+                         "Compara el peso de cada tema en este cantón con el de los demás cantones. "
+                         "**Naranja**: este cantón decide **más** sobre ese tema que el resto. **Verde**: decide "
+                         "**menos**. Se mide en puntos porcentuales.")
+            pc = P.tema.value_counts(normalize=True) * 100
+            pr = resto.tema.value_counts(normalize=True) * 100 if len(resto) else pd.Series(dtype=float)
+            idx = pc.index.union(pr.index)
+            dif = (pc.reindex(idx).fillna(0) - pr.reindex(idx).fillna(0)).sort_values()
+            fig = go.Figure(go.Bar(x=dif.values, y=dif.index, orientation="h",
+                                   marker_color=[NARANJA if v > 0 else VERDE for v in dif.values],
+                                   marker_cornerradius=5, text=[f"{v:+.0f} pts" for v in dif.values],
+                                   textposition="outside", cliponaxis=False,
+                                   hovertemplate="%{y}: %{x:+.1f} puntos<extra></extra>"))
+            fig.update_layout(height=max(300, 34 * len(dif) + 40), xaxis_visible=False)
+            st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key="g_comp")
+    with st.container(border=True):
+        titulo_ayuda("Acuerdos por mes",
+                     "Cuántos acuerdos tomó el concejo de este cantón cada mes. Con «Por tema» se ve cómo se "
+                     "reparten.")
+        linea_tiempo(P, "canton")
+    with st.container(border=True):
+        titulo_ayuda("Acuerdos recientes",
+                     "Los últimos acuerdos de este cantón. Toque uno para leer su texto, la votación y la sesión.")
+        for r in P.sort_values("fecha", ascending=False).head(8).itertuples():
+            with st.expander(f"{r.fecha or 's. f.'} · {r.titulo}"):
+                st.markdown(pill(r.tema + (f" > {r.subtema}" if r.subtema else ""), color_tema(r.tema)),
+                            unsafe_allow_html=True)
+                st.write(r.texto or "Sin texto.")
+                st.caption(f"{r.sesion} · Acuerdo {r.numero or 's. n.'} · {r.votacion or ''}"
+                           f"{' · en firme' if r.firme else ''}")
 
-# ---------- Perfil del cantón
-with tabs[2]:
-    if df.empty:
-        st.info("El perfil aparece cuando haya acuerdos cargados.")
-    else:
-        lista_c = df.canton.value_counts().index.tolist()
-        defecto = cant if cant in lista_c else (CANTON_URL if CANTON_URL in lista_c else lista_c[0])
-        elegido = st.selectbox("Escoja un cantón", sorted(lista_c, key=norm), index=sorted(lista_c, key=norm).index(defecto))
-        P = df[df.canton == elegido]
-        evento("consulta_canton", elegido, una_vez=True)
-        if anio != "Todos":
-            P = P[P.anio == anio]
-        resto = df[df.canton != elegido] if anio == "Todos" else df[(df.canton != elegido) & (df.anio == anio)]
-        ultima = P.fecha[P.fecha != ""].max() if (P.fecha != "").any() else "—"
-        st.markdown(f'<div class="perfil"><h2>{esc(elegido)}</h2><div class="prov">Provincia de {esc(provincia_de(elegido))}'
-                    f'{" · " + esc(anio) if anio != "Todos" else ""}</div></div>', unsafe_allow_html=True)
-        tarjetas([
-            ("📄", len(P), "acuerdos", AZUL),
-            ("🗓️", P[["sesion", "acta_id"]].drop_duplicates().shape[0], "sesiones", VERDE),
-            ("🕒", ultima, "última sesión cargada", AMARILLO),
-            ("✅", f"{round(100 * P.firme.mean()) if len(P) else 0}%", "en firme", NARANJA),
-        ])
-        if not P.empty:
-            ci1, ci2 = st.columns([3, 1])
-            ci1.caption("Descargue un informe en PDF con el diseño de Cívica: indicadores, temas, comparación con el "
-                        "resto del país y evolución. Si generó el resumen con IA (más abajo), también se incluye.")
-            con_lista = ci1.checkbox("Incluir la lista completa de acuerdos", value=False,
-                                     key=f"lista_{elegido}_{anio}",
-                                     help="Agrega al final cada acuerdo con su texto. El informe queda más largo.")
-            clave_inf = f"pdf_{elegido}_{anio}_{con_lista}"
-            if ci2.button("Preparar informe PDF", key=f"btn_{clave_inf}", width="stretch", icon=":material/picture_as_pdf:"):
-                evento("informe_pdf", elegido)
-                with st.spinner("Armando el informe…"):
-                    st.session_state[clave_inf] = informe.generar(
-                        elegido, provincia_de(elegido), P, resto,
-                        f"Año {anio}" if anio != "Todos" else "Todos los años cargados",
-                        COLOR_TEMA, st.session_state.get(f"ia_perfil_{elegido}_{anio}"), incluir_acuerdos=con_lista)
-            if st.session_state.get(clave_inf):
-                ci2.download_button("Descargar PDF", st.session_state[clave_inf],
-                                    f"Informe acuerdos {elegido}.pdf", "application/pdf", type="primary",
-                                    width="stretch", icon=":material/download:", key=f"dl_{clave_inf}")
-            bloque_compartir(elegido, P, "perfil")
-        if not P.empty:
-            c1, c2 = st.columns(2, gap="large")
-            with c1:
-                with st.container(border=True):
-                    st.markdown("#### Temas del cantón")
-                    st.plotly_chart(dona_temas(P), width="stretch", config={"displayModeBar": False}, key="grafico_5")
-            with c2:
-                with st.container(border=True):
-                    st.markdown("#### Comparado con el resto del país")
-                    st.caption("Diferencia, en puntos porcentuales, entre el peso de cada tema en este cantón y en los demás.")
-                    pc = P.tema.value_counts(normalize=True) * 100
-                    pr = resto.tema.value_counts(normalize=True) * 100 if len(resto) else pd.Series(dtype=float)
-                    dif = (pc.reindex(pc.index.union(pr.index)).fillna(0) -
-                           pr.reindex(pc.index.union(pr.index)).fillna(0)).sort_values()
-                    fig = go.Figure(go.Bar(x=dif.values, y=dif.index, orientation="h",
-                                           marker_color=[NARANJA if v > 0 else VERDE for v in dif.values],
-                                           marker_cornerradius=5,
-                                           text=[f"{v:+.0f} pts" for v in dif.values], textposition="outside",
-                                           cliponaxis=False,
-                                           hovertemplate="%{y}: %{x:+.1f} puntos<extra></extra>"))
-                    fig.update_layout(height=max(300, 34 * len(dif) + 40), xaxis_visible=False)
-                    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key="grafico_6")
-                    st.caption("🟧 más que el resto del país · 🟩 menos que el resto del país")
-            with st.container(border=True):
-                st.markdown("#### Acuerdos por mes")
-                linea_tiempo(P, "perfil")
-            with st.container(border=True):
-                st.markdown("#### Acuerdos recientes")
-                for r in P.sort_values("fecha", ascending=False).head(8).itertuples():
-                    with st.expander(f"{r.fecha or 's. f.'} · {r.titulo}"):
-                        st.markdown(pill(r.tema + (f" > {r.subtema}" if r.subtema else ""), color_tema(r.tema)),
-                                    unsafe_allow_html=True)
-                        st.write(r.texto or "Sin texto.")
-                        st.caption(f"{r.sesion} · Acuerdo {r.numero or 's. n.'} · {r.votacion or ''}"
-                                   f"{' · en firme' if r.firme else ''}")
-            st.markdown("#### Resumen del cantón con IA")
-            analisis_ia(P, f"cantón de {elegido}", f"ia_perfil_{elegido}_{anio}",
-                        "Enfócate en las prioridades del cantón y en qué lo distingue. ")
-
-# ---------- Comparar
-with tabs[3]:
-    if df.canton.nunique() < 2 if not df.empty else True:
-        st.info("Para comparar se necesitan acuerdos de al menos dos cantones.")
-    else:
-        top = df.canton.value_counts().index.tolist()
-        sel = st.multiselect("Escoja de 2 a 4 cantones", sorted(top, key=norm), default=top[:2], max_selections=4)
-        medida = st.segmented_control("Mostrar", ["Porcentaje", "Número de acuerdos"], default="Porcentaje") or "Porcentaje"
-        if len(sel) < 2:
-            st.info("Escoja al menos dos cantones.")
-        else:
-            C = df[df.canton.isin(sel)]
-            if anio != "Todos":
-                C = C[C.anio == anio]
-            tabla = C.groupby(["canton", "tema"]).size().reset_index(name="acuerdos")
-            tabla["%"] = tabla.acuerdos / tabla.groupby("canton").acuerdos.transform("sum") * 100
-            y = "%" if medida == "Porcentaje" else "acuerdos"
-            fig = px.bar(tabla, x="tema", y=y, color="canton", barmode="group",
-                         color_discrete_sequence=[AZUL, VERDE, AMARILLO, NARANJA],
-                         text=tabla[y].map(lambda v: f"{v:.0f}%" if y == "%" else f"{v:.0f}"))
-            fig.update_traces(marker_cornerradius=5, textposition="outside", cliponaxis=False)
-            fig.update_xaxes(tickangle=-30)
-            fig.update_layout(height=480, xaxis_title=None, yaxis_title="% de los acuerdos del cantón" if y == "%" else "Acuerdos",
-                              legend=dict(orientation="h", y=1.08, x=0, title_text=""))
-            with st.container(border=True):
-                st.markdown("#### Temas por cantón")
-                st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key="grafico_8")
-            resumen = C.groupby("canton").agg(acuerdos=("id", "size"),
-                                              sesiones=("acta_id", "nunique"),
-                                              en_firme=("firme", "mean"),
-                                              tema_principal=("tema", lambda x: (x[x != tz.SIN_CLASIFICAR].value_counts().index[0]
-                                                                                 if (x != tz.SIN_CLASIFICAR).any() else "—")))
-            resumen["en_firme"] = (resumen.en_firme * 100).round().astype(int).astype(str) + "%"
-            st.dataframe(resumen.rename(columns={"en_firme": "en firme", "tema_principal": "tema principal"}),
-                         width="stretch")
-            st.markdown("#### Comparación con IA")
-            analisis_ia(C, "comparación entre " + ", ".join(sel), "ia_comp_" + "_".join(sorted(sel)) + anio,
-                        "Compara los cantones: semejanzas, diferencias y prioridades de cada uno. ")
-
-# ---------- Acuerdos (tabla)
-with tabs[5]:
-    if df.empty:
-        st.info("Todavía no hay acuerdos.")
-    else:
-        st.markdown(f"### {len(A):,} acuerdos".replace(",", "."))
-        st.caption("Use los filtros de la barra lateral para acotar. Con la sesión de administración puede "
-                   "corregir el tema de un acuerdo directamente en la tabla.")
-        opciones = [tz.SIN_CLASIFICAR] + [t.etiqueta for t in terminos]
-        tabla = A.sort_values("fecha", ascending=False)[
-            ["id", "fecha", "canton", "sesion", "numero", "titulo", "tema", "subtema", "votacion", "firme", "texto"]].copy()
-        tabla["clasificacion"] = [tz.SIN_CLASIFICAR if r.tema == tz.SIN_CLASIFICAR else
-                                  (f"{r.tema} > {r.subtema}" if r.subtema else r.tema) for r in tabla.itertuples()]
-        opciones += [o for o in tabla.clasificacion.unique() if o not in opciones]
-        editada = st.data_editor(
-            tabla.drop(columns=["tema", "subtema"]), hide_index=True, width="stretch", height=520,
-            disabled=["id", "fecha", "canton", "sesion", "numero", "titulo", "votacion", "firme", "texto"]
-            + ([] if puede("editar") else ["clasificacion"]),
-            column_config={
-                "id": None, "fecha": "Fecha", "canton": "Cantón", "sesion": "Sesión", "numero": "N.º",
-                "titulo": st.column_config.TextColumn("Acuerdo", width="large"),
-                "clasificacion": st.column_config.SelectboxColumn("Tema > Subtema", options=opciones, width="medium"),
-                "votacion": "Votación", "firme": st.column_config.CheckboxColumn("En firme"),
-                "texto": st.column_config.TextColumn("Texto", width="large"),
-            })
-        cambios = editada.merge(tabla[["id", "clasificacion"]], on="id", suffixes=("", "_antes"))
-        cambios = cambios[cambios.clasificacion != cambios.clasificacion_antes]
-        b1, b2, b3 = st.columns([1.2, 1, 1])
-        if b1.button(f"Guardar cambios ({len(cambios)})", type="primary", disabled=cambios.empty or not puede("editar")):
-            for r in cambios.itertuples():
-                tema_n, _, sub_n = r.clasificacion.partition(" > ")
-                almacen.cambiar_tema(r.id, tema_n, sub_n)
-                almacen.registrar(quien(), "Corrigió tema", f"{r.titulo} → {r.clasificacion}")
-            st.rerun()
-        exportar = A.drop(columns=["id", "acta_id", "anio", "manual"], errors="ignore")
-        b2.download_button("Descargar CSV", exportar.to_csv(index=False).encode("utf-8-sig"), "acuerdos.csv",
-                           "text/csv", width="stretch", icon=":material/download:")
-        xls = io.BytesIO()
-        exportar.to_excel(xls, index=False)
-        b3.download_button("Descargar Excel", xls.getvalue(), "acuerdos.xlsx",
-                           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                           width="stretch", icon=":material/table_view:")
+    with st.container(key="llevelo"):
+        titulo_ayuda("Llévelo y compártalo",
+                     "**Compartir imagen** abre una ventana con la imagen de este cantón y el botón para enviarla "
+                     "a Instagram, WhatsApp u otra aplicación, sin descargarla. **Informe PDF** arma un documento "
+                     "con el diseño de Cívica para imprimir o enviar.")
+        bloque_compartir(elegido, P, "canton", anio)
+        ci1, ci2 = st.columns([3, 1], vertical_alignment="center")
+        con_lista = ci1.checkbox("Incluir en el informe la lista completa de acuerdos", value=False,
+                                 key=f"lista_{elegido}_{anio}",
+                                 help="Agrega al final cada acuerdo con su texto. El informe queda más largo.")
+        clave_inf = f"pdf_{elegido}_{anio}_{con_lista}"
+        if ci2.button("Preparar informe PDF", key=f"btn_{clave_inf}", width="stretch",
+                      icon=":material/picture_as_pdf:"):
+            evento("informe_pdf", elegido)
+            with st.spinner("Armando el informe…"):
+                st.session_state[clave_inf] = informe.generar(
+                    elegido, provincia_de(elegido), P, resto,
+                    f"Año {anio}" if anio != "Todos" else "Todos los años cargados",
+                    COLOR_TEMA, st.session_state.get(f"ia_perfil_{elegido}_{anio}"), incluir_acuerdos=con_lista)
+        if st.session_state.get(clave_inf):
+            ci2.download_button("Descargar PDF", st.session_state[clave_inf], f"Informe acuerdos {elegido}.pdf",
+                                "application/pdf", type="primary", width="stretch", icon=":material/download:",
+                                key=f"dl_{clave_inf}")
+    titulo_ayuda("Resumen del cantón con IA",
+                 "La inteligencia artificial resume las prioridades del concejo de este cantón. Si lo genera antes "
+                 "de preparar el informe PDF, también se incluye en el informe.")
+    analisis_ia(P, f"cantón de {elegido}", f"ia_perfil_{elegido}_{anio}",
+                "Enfócate en las prioridades del cantón y en qué lo distingue. ")
 
 
-# ---------- Pregúntele a las actas
 LIMITE_PREGUNTAS = int(os.getenv("LIMITE_PREGUNTAS", "15"))  # por visita, para cuidar el plan gratuito de la IA
 EJEMPLOS = ["¿Qué ha decidido el concejo sobre recolección de basura?",
             "¿Qué acuerdos sobre caminos se tomaron en 2026?",
             "¿Qué becas o ayudas se han aprobado?"]
 
-with tabs[4]:
-    st.markdown("### Pregúntele a las actas")
-    st.caption("Escriba una pregunta en sus palabras. La IA busca entre los acuerdos cargados y responde citando "
-               "cada acuerdo, para que pueda verificarlo. Si nombra un cantón, un año o un tema, la búsqueda se "
-               "limita a eso.")
+
+def pagina_preguntar():
+    barra_superior()
+    cabecera("Preguntar", "Pregúntele a las actas",
+             "Escriba una pregunta con sus palabras. La IA busca entre los acuerdos y responde citando cada uno.")
     if df.empty:
         st.info("Todavía no hay acuerdos para consultar.")
-    else:
-        hist = st.session_state.setdefault("conversacion", [])
-        usadas = st.session_state.get("preguntas_hechas", 0)
-        restantes = None if puede("ia") else LIMITE_PREGUNTAS - usadas
-        cols = st.columns(len(EJEMPLOS))
-        sugerida = None
-        for col, ej in zip(cols, EJEMPLOS):
-            if col.button(ej, key=f"ej_{ej}", width="stretch"):
-                sugerida = ej
-        solo_vista = st.toggle("Buscar solo dentro de los filtros de la barra lateral", value=False)
-        with st.form("form_pregunta", clear_on_submit=True, border=False):
-            fc1, fc2 = st.columns([5, 1])
-            texto = fc1.text_input("Su pregunta", placeholder="Ej.: ¿Qué se ha decidido sobre agua potable en Acosta?",
-                                   label_visibility="collapsed")
-            enviar = fc2.form_submit_button("Preguntar", type="primary", width="stretch", icon=":material/send:")
-        pregunta = sugerida or (texto.strip() if enviar else "")
-        if pregunta:
-            if restantes is not None and restantes <= 0:
-                st.warning("Llegó al límite de preguntas de esta visita. Vuelva más tarde.")
-            else:
-                with st.spinner("Buscando en los acuerdos…"):
-                    try:
-                        resp, usados, filtros = consulta.responder(A if solo_vista else df, pregunta)
-                        st.session_state.preguntas_hechas = usadas + 1
-                        evento("pregunta", pregunta[:200])
-                        hist.insert(0, {"p": pregunta, "r": resp, "fuentes": consulta.citados(resp, usados),
-                                        "filtros": filtros, "n": len(usados)})
-                    except ia.ErrorIA as e:
-                        st.error(str(e))
-        for i, h in enumerate(hist):
-            with st.chat_message("user", avatar=":material/person:"):
-                st.markdown(h["p"])
-            with st.chat_message("assistant", avatar=str(ASSETS / "civica_marca.png")):
-                st.markdown(h["r"])
-                detalle = f"Se revisaron {h['n']} acuerdos"
-                if h["filtros"]:
-                    detalle += " · " + " · ".join(f"{k}: {', '.join(v)}" for k, v in h["filtros"].items())
-                st.caption(detalle)
-                if not h["fuentes"].empty:
-                    with st.expander(f"Ver los {len(h['fuentes'])} acuerdos citados"):
-                        for r in h["fuentes"].itertuples():
-                            st.markdown(f"**[{r.cita}] {esc(r.titulo)}**  \n"
-                                        f"{esc(r.canton)} · {esc(r.fecha or 's. f.')} · {esc(r.sesion)} · "
-                                        f"Acuerdo {esc(r.numero or 's. n.')}")
-                            st.caption(f"{r.tema}{' > ' + r.subtema if r.subtema else ''} — {str(r.texto)[:400]}")
-        if hist and st.button("Borrar conversación", icon=":material/delete_sweep:"):
-            st.session_state.conversacion = []
-            st.rerun()
-        if restantes is not None:
-            st.caption(f"Le quedan {max(restantes - (1 if pregunta else 0), 0)} preguntas en esta visita.")
+        return
+    hist = st.session_state.setdefault("conversacion", [])
+    usadas = st.session_state.get("preguntas_hechas", 0)
+    restantes = None if puede("ia") else LIMITE_PREGUNTAS - usadas
+    titulo_ayuda("Pruebe con un ejemplo",
+                 "Si su pregunta nombra un **cantón**, un **año** o un **tema**, la búsqueda se limita a eso. "
+                 "Cada respuesta cita los acuerdos con un número, por ejemplo [2], y debajo puede abrir esos "
+                 "acuerdos para verificarlos.")
+    cols = st.columns(len(EJEMPLOS))
+    sugerida = None
+    for col, ej in zip(cols, EJEMPLOS):
+        if col.button(ej, key=f"ej_{ej}", width="stretch"):
+            sugerida = ej
+    with st.form("form_pregunta", clear_on_submit=True, border=False):
+        fc1, fc2 = st.columns([5, 1], vertical_alignment="bottom")
+        texto = fc1.text_input("Su pregunta", placeholder="Ej.: ¿Qué se ha decidido sobre agua potable en Acosta?")
+        enviar = fc2.form_submit_button("Preguntar", type="primary", width="stretch", icon=":material/send:")
+    pregunta = sugerida or (texto.strip() if enviar else "")
+    if pregunta:
+        if restantes is not None and restantes <= 0:
+            st.warning("Llegó al límite de preguntas de esta visita. Vuelva más tarde.")
+        else:
+            with st.spinner("Buscando en los acuerdos…"):
+                try:
+                    resp, usados, filtros = consulta.responder(df, pregunta)
+                    st.session_state.preguntas_hechas = usadas + 1
+                    evento("pregunta", pregunta[:200])
+                    hist.insert(0, {"p": pregunta, "r": resp, "fuentes": consulta.citados(resp, usados),
+                                    "filtros": filtros, "n": len(usados)})
+                except ia.ErrorIA as e:
+                    st.error(str(e))
+    for h in hist:
+        with st.chat_message("user", avatar=":material/person:"):
+            st.markdown(h["p"])
+        with st.chat_message("assistant", avatar=str(ASSETS / "civica_marca.png")):
+            st.markdown(h["r"])
+            detalle = f"Se revisaron {h['n']} acuerdos"
+            if h["filtros"]:
+                detalle += " · " + " · ".join(f"{k}: {', '.join(v)}" for k, v in h["filtros"].items())
+            st.caption(detalle)
+            if not h["fuentes"].empty:
+                with st.expander(f"Ver los {len(h['fuentes'])} acuerdos citados"):
+                    for r in h["fuentes"].itertuples():
+                        st.markdown(f"**[{r.cita}] {esc(r.titulo)}**  \n"
+                                    f"{esc(r.canton)} · {esc(r.fecha or 's. f.')} · {esc(r.sesion)} · "
+                                    f"Acuerdo {esc(r.numero or 's. n.')}")
+                        st.caption(f"{r.tema}{' > ' + r.subtema if r.subtema else ''} — {str(r.texto)[:400]}")
+    if hist and st.button("Borrar conversación", icon=":material/delete_sweep:"):
+        st.session_state.conversacion = []
+        st.rerun()
+    if restantes is not None:
+        st.caption(f"Le quedan {max(restantes - (1 if pregunta else 0), 0)} preguntas en esta visita.")
 
 
-# ---------- Datos abiertos
 LICENCIA = os.getenv("LICENCIA_DATOS", "Creative Commons Atribución 4.0 (CC BY 4.0)")
 DICCIONARIO = pd.DataFrame([
     ("canton", "Cantón donde se tomó el acuerdo"), ("provincia", "Provincia del cantón"),
@@ -927,70 +959,69 @@ DICCIONARIO = pd.DataFrame([
     ("id", "Identificador único del acuerdo"),
 ], columns=["Columna", "Descripción"])
 
-with tabs[6]:
-    st.markdown("### Datos abiertos")
-    st.write("Toda la información de esta plataforma se puede descargar libremente para investigar, verificar o "
-             "construir otras herramientas. Los datos se actualizan cada vez que se cargan actas nuevas.")
+
+def seccion_datos_abiertos():
     if df.empty:
         st.info("Todavía no hay datos para descargar.")
-    else:
-        actas_pub = actas_todas[actas_todas.estado == "publicada"].drop(
-            columns=["huella", "subido_por", "revisado_por", "revisado_en", "estado"], errors="ignore")
-        ultima = pd.to_datetime(actas_pub.creado.max(), unit="s").strftime("%Y-%m-%d") if len(actas_pub) else "—"
-        tarjetas([("📄", f"{len(df):,}".replace(",", "."), "acuerdos", AZUL),
-                  ("🗂️", len(actas_pub), "actas procesadas", VERDE),
-                  ("📍", df.canton.nunique(), "cantones", AMARILLO),
-                  ("🔄", ultima, "última actualización", NARANJA)])
-        publico = df.drop(columns=["anio", "estado"], errors="ignore")
-        cols_orden = [c for c in ["id", "acta_id", "canton", "provincia", "fecha", "sesion", "numero", "titulo",
-                                  "texto", "tema", "subtema", "votacion", "firme", "manual"] if c in publico]
-        publico = publico[cols_orden].sort_values(["fecha", "canton"], ascending=[False, True])
-        with st.container(border=True):
-            st.markdown("#### Descargas")
-            d1, d2, d3 = st.columns(3)
-            d1.download_button("Acuerdos · CSV", publico.to_csv(index=False).encode("utf-8-sig"),
-                               "acuerdos_municipales.csv", "text/csv", width="stretch", icon=":material/download:",
-                               on_click=evento, args=("descarga_datos", "CSV"))
-            xls_pub = io.BytesIO()
-            publico.to_excel(xls_pub, index=False)
-            d2.download_button("Acuerdos · Excel", xls_pub.getvalue(), "acuerdos_municipales.xlsx",
-                               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                               width="stretch", icon=":material/table_view:", on_click=evento, args=("descarga_datos", "Excel"))
-            d3.download_button("Acuerdos · JSON", publico.to_json(orient="records", force_ascii=False, indent=1),
-                               "acuerdos_municipales.json", "application/json", width="stretch",
-                               icon=":material/data_object:", on_click=evento, args=("descarga_datos", "JSON"))
-            e1, e2, e3 = st.columns(3)
-            resumen_ct = df.groupby(["provincia", "canton", "tema"]).size().reset_index(name="acuerdos")
-            e1.download_button("Resumen cantón × tema · CSV", resumen_ct.to_csv(index=False).encode("utf-8-sig"),
-                               "resumen_canton_tema.csv", "text/csv", width="stretch", icon=":material/download:")
-            e2.download_button("Lista de actas · CSV",
-                               actas_pub.drop(columns=["creado"], errors="ignore").to_csv(index=False).encode("utf-8-sig"),
-                               "actas_procesadas.csv", "text/csv", width="stretch", icon=":material/download:")
-            e3.download_button("Tesauro · TXT", texto_tesauro().encode("utf-8"), "tesauro_civica.txt", "text/plain",
-                               width="stretch", icon=":material/download:")
-        c1, c2 = st.columns([3, 2], gap="large")
-        with c1:
-            st.markdown("#### Diccionario de datos")
-            st.dataframe(DICCIONARIO, hide_index=True, width="stretch")
-        with c2:
-            st.markdown("#### Licencia y forma de citar")
-            st.write(f"**Licencia:** {LICENCIA}. Puede usar, compartir y adaptar los datos indicando la fuente.")
-            st.write("**Cómo citar:**")
-            st.code(f"Cívica ({ultima[:4]}). Acuerdos municipales de Costa Rica [conjunto de datos]. "
-                    f"Disponible en https://acuerdosmunicipalescostarica.streamlit.app", language=None)
-            st.caption("Los acuerdos se extraen y clasifican con inteligencia artificial a partir de las actas "
-                       "municipales. Pueden contener errores: verifique con el acta original.")
+        return
+    actas_pub = actas_todas[actas_todas.estado == "publicada"].drop(
+        columns=["huella", "subido_por", "revisado_por", "revisado_en", "estado"], errors="ignore")
+    ultima = pd.to_datetime(actas_pub.creado.max(), unit="s").strftime("%Y-%m-%d") if len(actas_pub) else "—"
+    tarjetas([("📄", f"{len(df):,}".replace(",", "."), "acuerdos", AZUL),
+              ("🗂️", len(actas_pub), "actas procesadas", VERDE),
+              ("📍", df.canton.nunique(), "cantones", AMARILLO),
+              ("🔄", ultima, "última actualización", NARANJA)])
+    publico = df.drop(columns=["anio", "estado"], errors="ignore")
+    cols_orden = [c for c in ["id", "acta_id", "canton", "provincia", "fecha", "sesion", "numero", "titulo",
+                              "texto", "tema", "subtema", "votacion", "firme", "manual"] if c in publico]
+    publico = publico[cols_orden].sort_values(["fecha", "canton"], ascending=[False, True])
+    with st.container(border=True):
+        titulo_ayuda("Descargas",
+                     "**CSV** y **Excel** se abren en cualquier hoja de cálculo. **JSON** sirve para programar. "
+                     "El resumen cantón × tema trae los conteos ya calculados.")
+        d1, d2, d3 = st.columns(3)
+        d1.download_button("Acuerdos · CSV", publico.to_csv(index=False).encode("utf-8-sig"),
+                           "acuerdos_municipales.csv", "text/csv", width="stretch", icon=":material/download:",
+                           on_click=evento, args=("descarga_datos", "CSV"))
+        xls_pub = io.BytesIO()
+        publico.to_excel(xls_pub, index=False)
+        d2.download_button("Acuerdos · Excel", xls_pub.getvalue(), "acuerdos_municipales.xlsx",
+                           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                           width="stretch", icon=":material/table_view:", on_click=evento,
+                           args=("descarga_datos", "Excel"))
+        d3.download_button("Acuerdos · JSON", publico.to_json(orient="records", force_ascii=False, indent=1),
+                           "acuerdos_municipales.json", "application/json", width="stretch",
+                           icon=":material/data_object:", on_click=evento, args=("descarga_datos", "JSON"))
+        e1, e2, e3 = st.columns(3)
+        resumen_ct = df.groupby(["provincia", "canton", "tema"]).size().reset_index(name="acuerdos")
+        e1.download_button("Resumen cantón × tema · CSV", resumen_ct.to_csv(index=False).encode("utf-8-sig"),
+                           "resumen_canton_tema.csv", "text/csv", width="stretch", icon=":material/download:")
+        e2.download_button("Lista de actas · CSV",
+                           actas_pub.drop(columns=["creado"], errors="ignore").to_csv(index=False).encode("utf-8-sig"),
+                           "actas_procesadas.csv", "text/csv", width="stretch", icon=":material/download:")
+        e3.download_button("Tesauro · TXT", texto_tesauro().encode("utf-8"), "tesauro_civica.txt", "text/plain",
+                           width="stretch", icon=":material/download:")
+    c1, c2 = st.columns([3, 2], gap="large")
+    with c1:
+        st.markdown("#### Diccionario de datos")
+        st.dataframe(DICCIONARIO, hide_index=True, width="stretch")
+    with c2:
+        st.markdown("#### Licencia y forma de citar")
+        st.write(f"**Licencia:** {LICENCIA}. Puede usar, compartir y adaptar los datos indicando la fuente.")
+        st.write("**Cómo citar:**")
+        st.code(f"Cívica ({ultima[:4]}). Acuerdos municipales de Costa Rica [conjunto de datos]. "
+                f"Disponible en {APP_URL}", language=None)
+        st.caption("Los acuerdos se extraen y clasifican con inteligencia artificial a partir de las actas "
+                   "municipales. Pueden contener errores: verifique con el acta original.")
 
 
-# ---------- Acerca de
-with tabs[7]:
-    st.markdown("## Acerca de esta plataforma")
+def seccion_acerca():
     c1, c2 = st.columns([3, 2], gap="large")
     with c1:
         st.write("**Acuerdos municipales de Costa Rica** es una herramienta de **Cívica** para que cualquier persona "
                  "pueda conocer qué deciden los concejos municipales, sobre qué temas y dónde, sin tener que leer "
                  "cientos de páginas de actas.")
-        st.markdown("#### ¿Cómo funciona?")
+        st.markdown("#### ¿Cómo se construye?")
         for i, (c, t) in enumerate([
                 (AZUL, "**Se reúnen las actas** de las sesiones de los concejos municipales."),
                 (VERDE, "**La inteligencia artificial las lee** y encuentra cada acuerdo: su número, un resumen, "
@@ -1015,8 +1046,9 @@ with tabs[7]:
             st.markdown("#### Contacto")
             st.write("¿Encontró un error o quiere sumar las actas de su cantón? Escríbanos.")
             st.link_button("Visitar civicacr.com", "https://civicacr.com", icon=":material/open_in_new:")
-
-    st.markdown("### El tesauro: ¿cómo se clasifican los acuerdos?")
+    titulo_ayuda("El tesauro: ¿cómo se clasifican los acuerdos?",
+                 "Toque un tema para ver sus subtemas, las palabras clave que usa la IA para reconocerlo y cuántos "
+                 "acuerdos tiene.", nivel=3)
     st.write("Un tesauro es una lista ordenada de temas. Cada tema se divide en subtemas, y cada subtema tiene "
              "palabras clave que ayudan a la IA a reconocerlo. Así, un acuerdo sobre «bacheo» o «lastre» queda en "
              "*Infraestructura vial › Caminos y calles*. Los acuerdos que no encajan en ningún tema quedan como "
@@ -1030,13 +1062,22 @@ with tabs[7]:
     for k, (tema_t, subs) in enumerate(grupos_t.items()):
         with cols_t[k % 2]:
             with st.expander(f"{tema_t}  ·  {int(conteo_t.get(tema_t, 0))} acuerdos"):
-                st.markdown(f'<span class="pill" style="background:{color_tema(tema_t)}33;color:{AZUL}">'
-                            f'{esc(tema_t)}</span>', unsafe_allow_html=True)
                 for t in subs:
                     n_s = int(conteo_s.get((tema_t, t.subtema), 0))
                     st.markdown(f"**{t.subtema or '(general)'}** · {n_s} acuerdos  \n"
                                 f"<span style='color:{GRIS_TEXTO};font-size:14px'>Palabras clave: "
                                 f"{esc(', '.join(t.sinonimos) or '—')}</span>", unsafe_allow_html=True)
+
+
+def pagina_datos():
+    barra_superior()
+    cabecera("Datos", "Datos abiertos y cómo funciona",
+             "Descargue toda la información libremente y conozca cómo se construye la plataforma.")
+    t1, t2 = st.tabs([":material/dataset: Datos abiertos", ":material/info: Acerca de y tesauro"])
+    with t1:
+        seccion_datos_abiertos()
+    with t2:
+        seccion_acerca()
 
 
 # ---------- Administrar
@@ -1471,28 +1512,87 @@ def seccion_bitacora():
                                 "detalle": st.column_config.TextColumn("Detalle", width="large")})
 
 
-with tabs[8]:
-    if not (puede("editar") or puede("usuarios")):
-        st.markdown("### Administración")
-        u = usuario_actual()
-        if u:
-            st.info(f"Su cuenta (**{nombre_rol(u['rol'])}**) no tiene acceso a esta sección. "
-                    "Pídale a un Administrador que revise su rol.", icon=":material/lock:")
-        else:
-            st.info("Inicie sesión con su **usuario y contraseña** en la barra lateral (a la izquierda) para cargar "
-                    "actas, editar el tesauro y administrar la plataforma.", icon=":material/lock:")
-    else:
-        secciones = [("Cargar actas", seccion_cargar), ("Actas cargadas", seccion_actas)]
-        if puede("usuarios"):
-            secciones.append((f"Revisión ({len(PENDIENTES)})" if len(PENDIENTES) else "Revisión", seccion_revision))
-        secciones += [("Calidad", seccion_calidad), ("Visitas", seccion_visitas), ("Tesauro", seccion_tesauro),
-                      ("Reclasificar", seccion_reclasificar)]
-        if puede("usuarios"):
-            secciones += [("Usuarios", seccion_usuarios), ("Bitácora", seccion_bitacora)]
-        sub = st.tabs([n for n, _ in secciones])
-        for pestana, (_, funcion) in zip(sub, secciones):
-            with pestana:
-                funcion()
+def seccion_acuerdos_publicados():
+    st.write("Corrija aquí el tema de los acuerdos ya publicados. Los cambios quedan en la bitácora.")
+    if df.empty:
+        st.info("Todavía no hay acuerdos publicados.")
+        return
+    f1, f2, f3 = st.columns([1, 1, 1.4])
+    fc = f1.selectbox("Cantón", ["Todos"] + sorted(df.canton.unique(), key=norm), key="adm_canton")
+    ft = f2.selectbox("Tema", ["Todos"] + sorted(df.tema.unique(), key=norm), key="adm_tema")
+    fq = f3.text_input("Buscar", key="adm_buscar", placeholder="Palabras del acuerdo")
+    D = df
+    if fc != "Todos":
+        D = D[D.canton == fc]
+    if ft != "Todos":
+        D = D[D.tema == ft]
+    if fq:
+        D = D[(D.titulo + " " + D.texto).map(norm).str.contains(norm(fq), regex=False)]
+    st.caption(f"{len(D)} acuerdos")
+    opciones = [tz.SIN_CLASIFICAR] + [t.etiqueta for t in terminos]
+    tabla = D.sort_values("fecha", ascending=False)[
+        ["id", "fecha", "canton", "sesion", "numero", "titulo", "tema", "subtema", "texto"]].copy()
+    tabla["clasificacion"] = [tz.SIN_CLASIFICAR if r.tema == tz.SIN_CLASIFICAR else
+                              (f"{r.tema} > {r.subtema}" if r.subtema else r.tema) for r in tabla.itertuples()]
+    opciones += [o for o in tabla.clasificacion.unique() if o not in opciones]
+    editada = st.data_editor(
+        tabla.drop(columns=["tema", "subtema"]), hide_index=True, width="stretch", height=480,
+        disabled=["id", "fecha", "canton", "sesion", "numero", "titulo", "texto"], key="adm_tabla",
+        column_config={"id": None, "fecha": "Fecha", "canton": "Cantón", "sesion": "Sesión", "numero": "N.º",
+                       "titulo": st.column_config.TextColumn("Acuerdo", width="large"),
+                       "clasificacion": st.column_config.SelectboxColumn("Tema > Subtema", options=opciones),
+                       "texto": st.column_config.TextColumn("Texto", width="large")})
+    cambios = editada.merge(tabla[["id", "clasificacion"]], on="id", suffixes=("", "_antes"))
+    cambios = cambios[cambios.clasificacion != cambios.clasificacion_antes]
+    if st.button(f"Guardar cambios ({len(cambios)})", type="primary", disabled=cambios.empty):
+        for r in cambios.itertuples():
+            tema_n, _, sub_n = r.clasificacion.partition(" > ")
+            almacen.cambiar_tema(r.id, tema_n, sub_n)
+            almacen.registrar(quien(), "Corrigió tema", f"{r.titulo} → {r.clasificacion}")
+        st.rerun()
+
+
+def pagina_admin():
+    barra_superior()
+    cabecera("Equipo", "Administración", "Cargue actas, revíselas antes de publicarlas y cuide la calidad.")
+    secciones = [("Cargar actas", seccion_cargar), ("Actas cargadas", seccion_actas)]
+    if puede("usuarios"):
+        secciones.append((f"Revisión ({len(PENDIENTES)})" if len(PENDIENTES) else "Revisión", seccion_revision))
+    secciones += [("Acuerdos publicados", seccion_acuerdos_publicados), ("Calidad", seccion_calidad),
+                  ("Visitas", seccion_visitas), ("Tesauro", seccion_tesauro), ("Reclasificar", seccion_reclasificar)]
+    if puede("usuarios"):
+        secciones += [("Usuarios", seccion_usuarios), ("Bitácora", seccion_bitacora)]
+    sub = st.tabs([n for n, _ in secciones])
+    for pestana, (_, funcion) in zip(sub, secciones):
+        with pestana:
+            funcion()
+
+
+# ------------------------------------------------------------------ Menú de secciones
+PAGINA_EXPLORAR = st.Page(pagina_explorar, title="Explorar", icon=":material/search:", url_path="explorar",
+                          default=True)
+PAGINA_CANTON = st.Page(pagina_canton, title="Mi cantón", icon=":material/location_on:", url_path="mi-canton")
+PAGINA_PREGUNTAR = st.Page(pagina_preguntar, title="Preguntar", icon=":material/forum:", url_path="preguntar")
+PAGINA_DATOS = st.Page(pagina_datos, title="Datos", icon=":material/database:", url_path="datos")
+paginas = [PAGINA_EXPLORAR, PAGINA_CANTON, PAGINA_PREGUNTAR, PAGINA_DATOS]
+if puede("editar") or puede("usuarios"):
+    paginas.append(st.Page(pagina_admin, title="Administrar", icon=":material/settings:", url_path="administrar"))
+
+# La guía se abre sola en la primera visita (no para robots, para el equipo ni para quien llega por un enlace)
+if not st.session_state.get("guia_vista") and not CANTON_URL:
+    st.session_state.guia_vista = True
+    if not st.session_state.get("robot") and not usuario_actual() and not df.empty:
+        abrir_guia()
+navegacion = st.navigation(paginas, position="top")
+
+# Un enlace compartido de un cantón (…?canton=X) abre directamente «Mi cantón», sin la guía
+if CANTON_URL and not st.session_state.get("enlace_usado"):
+    st.session_state.enlace_usado = True
+    st.session_state.guia_abierta = False
+    if navegacion is not PAGINA_CANTON:
+        st.switch_page(PAGINA_CANTON, query_params={"canton": CANTON_URL})
+
+navegacion.run()
 
 st.markdown(f'<div class="pie">Una herramienta de <b>Cívica</b> · civicacr.com · '
             f'{visitas_totales():,} visitas'.replace(",", ".") +

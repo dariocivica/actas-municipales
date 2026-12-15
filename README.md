@@ -116,6 +116,21 @@ Sin `DATABASE_URL`, la aplicación usa SQLite local, como antes.
 - Con modelos locales pequeños, baje `TAM_FRAGMENTO` en `ia.py` (por ejemplo, a 8000).
 - Revise con frecuencia los "Sin clasificar": le dicen qué términos le faltan al tesauro.
 
+## Organización de la plataforma
+
+La plataforma tiene un menú arriba con cuatro secciones:
+- **Explorar**: filtros, temas, mapa, acuerdos por mes, tabla de cantones y temas, y análisis con IA.
+- **Mi cantón**: perfil del cantón, comparación con el país, acuerdos recientes, compartir en redes e informe PDF.
+- **Preguntar**: «Pregúntele a las actas».
+- **Datos**: datos abiertos, acerca de y tesauro.
+
+**Administrar** solo aparece en el menú para el equipo con sesión iniciada (botón **Equipo**, arriba a la derecha). La corrección de temas de los acuerdos publicados está en **Administrar › Acuerdos publicados**.
+
+**Guía y ayuda:**
+- En la primera visita se abre una **guía rápida** de 5 pasos. No se abre para el despertador, para el equipo con sesión iniciada ni para quien llega por el enlace de un cantón.
+- El botón **¿Cómo funciona?** la vuelve a abrir.
+- Cada título importante tiene un ícono **ⓘ** con una explicación corta.
+
 ## Usuarios y niveles de acceso
 
 Hay dos roles, que se administran en **Administrar > Usuarios**:
