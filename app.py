@@ -213,6 +213,20 @@ section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
 .st-key-barra_filtros {{ background: {AIRE}; border-radius: 20px; padding: 14px 18px 4px; margin: 0 0 18px; }}
 .filtros-titulo {{ font-weight: 800; font-size: 15px; margin-bottom: -6px; }}
 .st-key-caja_compartir h4, .st-key-caja_informe h4 {{ margin: 0 0 2px; padding: 0; font-size: 19px; }}
+[data-testid="stHorizontalBlock"]:has(.st-key-ficha_lateral) {{ align-items: stretch !important; }}
+[data-testid="stLayoutWrapper"]:has(> .st-key-ficha_lateral) {{ position: sticky; top: 4.4rem; z-index: 2;
+                                                              align-self: flex-start; }}
+.ficha-lat {{ background: {AIRE}; border-radius: 20px; padding: 18px 18px 14px; }}
+.ficha-lat .prov {{ color: {VERDE}; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }}
+.ficha-lat h2 {{ margin: 2px 0 10px; font-size: 26px; padding: 0; line-height: 1.1; }}
+.ficha-lat .frase {{ color: {AZUL}; font-size: 15px; line-height: 1.5; margin: 12px 0 10px; }}
+.ficha-lat dl {{ margin: 0; border-top: 1px solid #E2E7EB; padding-top: 8px; }}
+.ficha-lat dt {{ color: {GRIS_TEXTO}; font-size: 12px; margin-top: 8px; }}
+.ficha-lat dd {{ color: {AZUL}; font-size: 15px; font-weight: 700; margin: 0; }}
+.mapa-cerca {{ position: relative; background: #fff; border-radius: 14px; overflow: hidden; }}
+.mapa-cerca svg.zoom {{ width: 100%; height: auto; display: block; }}
+.mapa-cerca svg.pais {{ position: absolute; right: 6px; bottom: 6px; width: 26%; height: auto;
+                       background: rgba(255,255,255,.9); border-radius: 6px; padding: 2px; }}
 .comp-cab {{ display: flex; gap: 14px; align-items: center; margin-bottom: 4px; }}
 .comp-cab img {{ width: 52px; border-radius: 8px; box-shadow: 0 2px 10px rgba(11,57,84,.18); flex: none; }}
 .comp-cab h4 {{ margin: 0 0 2px; padding: 0; font-size: 19px; }}
@@ -270,6 +284,8 @@ section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
   .asis-fila {{ grid-template-columns: 34px minmax(0, 1fr) 54px; row-gap: 6px; }}
   .asis-barra {{ grid-column: 2 / 4; grid-row: 2; }}
   .asis-frase {{ font-size: 16px; }}
+  [data-testid="stLayoutWrapper"]:has(> .st-key-ficha_lateral) {{ position: static; }}
+  .ficha-lat .mapa-cerca {{ max-width: 320px; }}
   .st-key-portada {{ padding: 18px 14px 14px; border-radius: 20px; }}
   .cifras-linea span {{ margin: 0 6px; }}
   .paso-card {{ margin-bottom: 8px; }}
@@ -777,11 +793,12 @@ def _minimapa_base():
     ancho = 300
     k = ancho / (x1 - x0)
     alto = round((y1 - y0) * k * 1.015)
-    caminos, centros = {}, {}
+    caminos, centros, cajas = {}, {}, {}
     for c, v in formas.items():
         px_ = [(x - x0) * k for x, y in v if x is not None]
         py_ = [(y1 - y) * k * 1.015 for x, y in v if x is not None]
         centros[c] = ((min(px_) + max(px_)) / 2, (min(py_) + max(py_)) / 2)
+        cajas[c] = (min(px_), min(py_), max(px_), max(py_))
         d, nuevo_trazo = [], True
         for x, y in v:
             if x is None:
@@ -791,13 +808,13 @@ def _minimapa_base():
             d.append(("M" if nuevo_trazo else "L") + f"{(x - x0) * k:.1f} {(y1 - y) * k * 1.015:.1f}")
             nuevo_trazo = False
         caminos[c] = "".join(d)
-    return caminos, centros, ancho, alto
+    return caminos, centros, ancho, alto, cajas
 
 
 def minimapa(canton: str) -> str:
     """Mapa de Costa Rica con el cantón marcado en naranja. Devuelve '' si el cantón no tiene límite."""
     try:
-        caminos, centros, ancho, alto = _minimapa_base()
+        caminos, centros, ancho, alto, _ = _minimapa_base()
     except Exception:
         return ""
     if canton not in caminos:
@@ -808,6 +825,50 @@ def minimapa(canton: str) -> str:
             f'<path d="{caminos[canton]}" fill="{NARANJA}" stroke="{AZUL}" stroke-width="1.2"/>'
             f'<circle cx="{centros[canton][0]:.1f}" cy="{centros[canton][1]:.1f}" r="13" fill="{NARANJA}" '
             f'fill-opacity=".25" stroke="{NARANJA}" stroke-width="2"/></svg>')
+
+
+def mapa_cercano(canton: str) -> str:
+    """Mapa ampliado alrededor del cantón (en naranja), con los cantones vecinos y un recuadro de Costa Rica."""
+    try:
+        caminos, centros, ancho, alto, cajas = _minimapa_base()
+    except Exception:
+        return ""
+    if canton not in caminos:
+        return ""
+    x0, y0, x1, y1 = cajas[canton]
+    lado = max(x1 - x0, y1 - y0) * 3.2
+    lado = min(max(lado, 46), 150)
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    vx, vy, vw, vh = cx - lado / 2, cy - lado * 0.42, lado, lado * 0.84
+    fs = lado / 19
+    # Solo los vecinos más cercanos y sin que los nombres se encimen
+    cand = sorted((c for c, (a, b) in centros.items() if c != canton and vx + fs * 3 < a < vx + vw - fs * 3
+                   and vy + fs * 1.5 < b < vy + vh * 0.72), key=lambda c: (centros[c][0] - cx) ** 2 + (centros[c][1] - cy) ** 2)
+    dentro, cajas_txt = [], [(cx - len(canton) * fs * 0.3, cy - fs, cx + len(canton) * fs * 0.3, cy + fs)]
+    for c in cand:
+        a, b = centros[c]
+        w = len(c) * fs * 0.3
+        caja = (a - w, b - fs, a + w, b + fs * 0.4)
+        if all(caja[2] < k[0] or caja[0] > k[2] or caja[3] < k[1] or caja[1] > k[3] for k in cajas_txt):
+            dentro.append(c)
+            cajas_txt.append(caja)
+        if len(dentro) == 5:
+            break
+    fondo = "".join(f'<path d="{d}"/>' for c, d in caminos.items() if c != canton)
+    etiquetas = "".join(f'<text x="{centros[c][0]:.1f}" y="{centros[c][1]:.1f}">{esc(c)}</text>' for c in dentro)
+    zoom = (f'<svg class="zoom" viewBox="{vx:.1f} {vy:.1f} {vw:.1f} {vh:.1f}" role="img" '
+            f'aria-label="Ubicación de {esc(canton)} y sus cantones vecinos">'
+            f'<g fill="#DCE7EE" stroke="#fff" stroke-width="1.5" vector-effect="non-scaling-stroke">{fondo}</g>'
+            f'<path d="{caminos[canton]}" fill="{NARANJA}" stroke="{AZUL}" stroke-width="1.5" '
+            f'vector-effect="non-scaling-stroke"/>'
+            f'<g fill="#5A7184" font-size="{fs:.2f}" text-anchor="middle" font-family="Figtree, sans-serif">'
+            f'{etiquetas}</g></svg>')
+    pais = "".join(f'<path d="{d}"/>' for d in caminos.values())
+    recuadro = (f'<svg class="pais" viewBox="-4 -4 {ancho + 8} {alto + 8}" aria-hidden="true">'
+                f'<g fill="#C9DBE6">{pais}</g>'
+                f'<rect x="{vx:.1f}" y="{vy:.1f}" width="{vw:.1f}" height="{vh:.1f}" fill="none" stroke="{NARANJA}" '
+                f'stroke-width="6"/></svg>')
+    return f'<div class="mapa-cerca">{zoom}{recuadro}</div>'
 
 
 def fecha_palabras(f: str) -> str:
@@ -1284,7 +1345,7 @@ def pagina_canton():
         frase += "."
     else:
         frase = f"Todavía no hay acuerdos de este cantón{periodo}."
-    chips = ""
+    chips, ultima, cob = "", "", None
     if n:
         ultima = P.fecha[P.fecha != ""].max() if (P.fecha != "").any() else ""
         chips = (f'<span>📅 Última sesión: {esc(fecha_palabras(ultima))}</span>' if ultima else "")
@@ -1293,84 +1354,97 @@ def pagina_canton():
         if cob:
             chips += (f'<span>📚 {cob[0]} de {plural(cob[1], "sesión ordinaria", "sesiones ordinarias")} '
                       f'de {cob[2]} en la plataforma</span>')
-    mm = minimapa(elegido)
-    mm_html = f'<div class="minimapa">{mm}<small>Dónde queda</small></div>' if mm else ""
-    st.markdown(f'<div class="ficha"><div class="txt"><div class="prov">Provincia de {esc(provincia_de(elegido))}'
-                f'</div><h2>{esc(elegido)}</h2><p class="frase">{frase}</p><div class="chips">{chips}</div></div>'
-                f'{mm_html}</div>', unsafe_allow_html=True)
-    if P.empty:
-        st.info("No hay acuerdos de este cantón en el año elegido.")
-        return
-    c1, c2 = st.columns(2, gap="large")
-    with c1:
+    filas = ""
+    if n:
+        if ultima:
+            filas += f"<dt>Última sesión</dt><dd>{esc(fecha_palabras(ultima))}</dd>"
+        filas += f"<dt>Acuerdos en firme</dt><dd>{round(100 * P.firme.mean())} %</dd>"
+        if cob:
+            filas += f"<dt>Sesiones ordinarias de {cob[2]}</dt><dd>{cob[0]} de {cob[1]} en la plataforma</dd>"
+    mapa_html = mapa_cercano(elegido)
+    col_f, col_c = st.columns([1, 3.1], gap="large")
+    with col_f, st.container(key="ficha_lateral"):
+        st.markdown(f'<div class="ficha-lat"><div class="prov">Provincia de {esc(provincia_de(elegido))}</div>'
+                    f'<h2>{esc(elegido)}</h2>{mapa_html}<p class="frase">{frase}</p>'
+                    f'<dl>{filas}</dl></div>', unsafe_allow_html=True)
+    with col_c:
+        if P.empty:
+            st.info("No hay acuerdos de este cantón en el año elegido.")
+            return
+        c1, c2 = st.columns(2, gap="large")
+        with c1:
+            with st.container(border=True):
+                titulo_ayuda("Temas del cantón",
+                             "Los temas sobre los que más decidió el concejo de este cantón, como porcentaje del total "
+                             "de sus acuerdos.")
+                st.plotly_chart(dona_temas(P), width="stretch", config={"displayModeBar": False}, key="g_dona")
+        with c2:
+            with st.container(border=True):
+                titulo_ayuda("Comparado con el resto del país",
+                             "Compara el peso de cada tema en este cantón con el de los demás cantones. "
+                             "**Naranja**: este cantón decide **más** sobre ese tema que el resto. **Verde**: decide "
+                             "**menos**. Se mide en puntos porcentuales.")
+                Pv, Rv = P[P.tema != tz.SIN_CLASIFICAR], resto[resto.tema != tz.SIN_CLASIFICAR]
+                pc = Pv.tema.value_counts(normalize=True) * 100
+                pr = Rv.tema.value_counts(normalize=True) * 100 if len(Rv) else pd.Series(dtype=float)
+                idx = pc.index.union(pr.index)
+                dif = (pc.reindex(idx).fillna(0) - pr.reindex(idx).fillna(0)).sort_values()
+                fig = go.Figure(go.Bar(x=dif.values, y=dif.index, orientation="h",
+                                       marker_color=[NARANJA if v > 0 else VERDE for v in dif.values],
+                                       marker_cornerradius=5, text=[f"{v:+.0f} pts" for v in dif.values],
+                                       textposition="outside", cliponaxis=False,
+                                       hovertemplate="%{y}: %{x:+.1f} puntos<extra></extra>"))
+                pad = max(abs(dif).max() * 0.55, 3) if len(dif) else 3
+                fig.update_layout(height=max(300, 34 * len(dif) + 40), xaxis_visible=False)
+                fig.update_xaxes(range=[min(dif.min(), 0) - pad, max(dif.max(), 0) + pad])
+                fig.update_yaxes(automargin=True, ticksuffix="  ")
+                st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key="g_comp")
         with st.container(border=True):
-            titulo_ayuda("Temas del cantón",
-                         "Los temas sobre los que más decidió el concejo de este cantón, como porcentaje del total "
-                         "de sus acuerdos.")
-            st.plotly_chart(dona_temas(P), width="stretch", config={"displayModeBar": False}, key="g_dona")
-    with c2:
+            titulo_ayuda("Acuerdos por mes",
+                         "Cuántos acuerdos tomó el concejo de este cantón cada mes. Con «Ver un tema» puede ver solo "
+                         "los acuerdos de un tema.")
+            linea_tiempo(P, "canton")
         with st.container(border=True):
-            titulo_ayuda("Comparado con el resto del país",
-                         "Compara el peso de cada tema en este cantón con el de los demás cantones. "
-                         "**Naranja**: este cantón decide **más** sobre ese tema que el resto. **Verde**: decide "
-                         "**menos**. Se mide en puntos porcentuales.")
-            pc = P.tema.value_counts(normalize=True) * 100
-            pr = resto.tema.value_counts(normalize=True) * 100 if len(resto) else pd.Series(dtype=float)
-            idx = pc.index.union(pr.index)
-            dif = (pc.reindex(idx).fillna(0) - pr.reindex(idx).fillna(0)).sort_values()
-            fig = go.Figure(go.Bar(x=dif.values, y=dif.index, orientation="h",
-                                   marker_color=[NARANJA if v > 0 else VERDE for v in dif.values],
-                                   marker_cornerradius=5, text=[f"{v:+.0f} pts" for v in dif.values],
-                                   textposition="outside", cliponaxis=False,
-                                   hovertemplate="%{y}: %{x:+.1f} puntos<extra></extra>"))
-            fig.update_layout(height=max(300, 34 * len(dif) + 40), xaxis_visible=False)
-            st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key="g_comp")
-    with st.container(border=True):
-        titulo_ayuda("Acuerdos por mes",
-                     "Cuántos acuerdos tomó el concejo de este cantón cada mes. Con «Ver un tema» puede ver solo "
-                     "los acuerdos de un tema.")
-        linea_tiempo(P, "canton")
-    with st.container(border=True):
-        seccion_asistencia(elegido, anio, P.acta_id.nunique())
-    with st.container(border=True):
-        titulo_ayuda("Acuerdos recientes",
-                     "Los últimos acuerdos de este cantón. Toque uno para leer su texto, la votación y la sesión.")
-        for r in P.sort_values("fecha", ascending=False).head(8).itertuples():
-            with st.expander(f"{r.fecha or 's. f.'} · {r.titulo}"):
-                st.markdown(pill(r.tema + (f" > {r.subtema}" if r.subtema else ""), color_tema(r.tema)),
-                            unsafe_allow_html=True)
-                st.write(r.texto or "Sin texto.")
-                st.caption(f"{r.sesion} · Acuerdo {r.numero or 's. n.'} · {r.votacion or ''}"
-                           f"{' · en firme' if r.firme else ''}")
+            seccion_asistencia(elegido, anio, P.acta_id.nunique())
+        with st.container(border=True):
+            titulo_ayuda("Acuerdos recientes",
+                         "Los últimos acuerdos de este cantón. Toque uno para leer su texto, la votación y la sesión.")
+            for r in P.sort_values("fecha", ascending=False).head(8).itertuples():
+                with st.expander(f"{r.fecha or 's. f.'} · {r.titulo}"):
+                    st.markdown(pill(r.tema + (f" > {r.subtema}" if r.subtema else ""), color_tema(r.tema)),
+                                unsafe_allow_html=True)
+                    st.write(r.texto or "Sin texto.")
+                    st.caption(f"{r.sesion} · Acuerdo {r.numero or 's. n.'} · {r.votacion or ''}"
+                               f"{' · en firme' if r.firme else ''}")
 
-    k1, k2 = st.columns([1.9, 1], gap="medium")
-    with k1, st.container(border=True, key="caja_compartir", height="stretch"):
-        bloque_compartir(elegido, P, "canton", anio)
-    with k2, st.container(border=True, key="caja_informe", height="stretch"):
-        st.markdown("#### Informe en PDF")
-        st.caption("Un documento con el diseño de Cívica para imprimir o enviar.")
-        con_lista = st.checkbox("Incluir la lista completa de acuerdos", value=False,
-                                key=f"lista_{elegido}_{anio}",
-                                help="Agrega al final cada acuerdo con su texto. El informe queda más largo.")
-        clave_inf = f"pdf_{elegido}_{anio}_{con_lista}"
-        ci2 = st
-        if st.button("Preparar informe", key=f"btn_{clave_inf}", width="stretch",
-                     icon=":material/picture_as_pdf:"):
-            evento("informe_pdf", elegido)
-            with st.spinner("Armando el informe…"):
-                st.session_state[clave_inf] = informe.generar(
-                    elegido, provincia_de(elegido), P, resto,
-                    f"Año {anio}" if anio != "Todos" else "Todos los años cargados",
-                    COLOR_TEMA, st.session_state.get(f"ia_perfil_{elegido}_{anio}"), incluir_acuerdos=con_lista)
-        if st.session_state.get(clave_inf):
-            ci2.download_button("Descargar PDF", st.session_state[clave_inf], f"Informe acuerdos {elegido}.pdf",
-                                "application/pdf", type="primary", width="stretch", icon=":material/download:",
-                                key=f"dl_{clave_inf}")
-    titulo_ayuda("Resumen del cantón con IA",
-                 "La inteligencia artificial resume las prioridades del concejo de este cantón. Si lo genera antes "
-                 "de preparar el informe PDF, también se incluye en el informe.")
-    analisis_ia(P, f"cantón de {elegido}", f"ia_perfil_{elegido}_{anio}",
-                "Enfócate en las prioridades del cantón y en qué lo distingue. ")
+        k1, k2 = st.columns([1.9, 1], gap="medium")
+        with k1, st.container(border=True, key="caja_compartir", height="stretch"):
+            bloque_compartir(elegido, P, "canton", anio)
+        with k2, st.container(border=True, key="caja_informe", height="stretch"):
+            st.markdown("#### Informe en PDF")
+            st.caption("Un documento con el diseño de Cívica para imprimir o enviar.")
+            con_lista = st.checkbox("Incluir la lista completa de acuerdos", value=False,
+                                    key=f"lista_{elegido}_{anio}",
+                                    help="Agrega al final cada acuerdo con su texto. El informe queda más largo.")
+            clave_inf = f"pdf_{elegido}_{anio}_{con_lista}"
+            ci2 = st
+            if st.button("Preparar informe", key=f"btn_{clave_inf}", width="stretch",
+                         icon=":material/picture_as_pdf:"):
+                evento("informe_pdf", elegido)
+                with st.spinner("Armando el informe…"):
+                    st.session_state[clave_inf] = informe.generar(
+                        elegido, provincia_de(elegido), P, resto,
+                        f"Año {anio}" if anio != "Todos" else "Todos los años cargados",
+                        COLOR_TEMA, st.session_state.get(f"ia_perfil_{elegido}_{anio}"), incluir_acuerdos=con_lista)
+            if st.session_state.get(clave_inf):
+                ci2.download_button("Descargar PDF", st.session_state[clave_inf], f"Informe acuerdos {elegido}.pdf",
+                                    "application/pdf", type="primary", width="stretch", icon=":material/download:",
+                                    key=f"dl_{clave_inf}")
+        titulo_ayuda("Resumen del cantón con IA",
+                     "La inteligencia artificial resume las prioridades del concejo de este cantón. Si lo genera antes "
+                     "de preparar el informe PDF, también se incluye en el informe.")
+        analisis_ia(P, f"cantón de {elegido}", f"ia_perfil_{elegido}_{anio}",
+                    "Enfócate en las prioridades del cantón y en qué lo distingue. ")
 
 
 LIMITE_PREGUNTAS = int(os.getenv("LIMITE_PREGUNTAS", "15"))  # por visita, para cuidar el plan gratuito de la IA
