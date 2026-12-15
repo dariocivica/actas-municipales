@@ -1695,10 +1695,6 @@ def pagina_explorar():
         st.markdown(f'<div class="tabla-ct"><table><tr><th></th>{cab}</tr>{filas}</table></div>'
                     f'{leyenda_escala(rangos).replace("Sin actas cargadas", "Sin acuerdos de ese tema · «Sin clasificar» en gris")}',
                     unsafe_allow_html=True)
-    titulo_ayuda("Análisis con IA",
-                 "La inteligencia artificial lee los acuerdos de esta vista y escribe un resumen en lenguaje "
-                 "sencillo. Está disponible para el equipo con sesión iniciada.")
-    analisis_ia(A, alcance, f"ia_explorar_{alcance}")
 
 
 def elegir_canton(c):
@@ -2153,7 +2149,6 @@ def seccion_acerca():
             st.write(f"**{len(df):,}** acuerdos publicados".replace(",", "."))
             st.write(f"**{df.canton.nunique()}** cantones con información")
             st.write(f"**{len(terminos)}** subtemas en el tesauro")
-            st.write(f"**{visitas_totales():,}** visitas a la plataforma".replace(",", "."))
         with st.container(border=True):
             st.markdown("#### Contacto")
             st.write("¿Encontró un error o quiere sumar las actas de su cantón? Escríbanos.")
@@ -3342,9 +3337,8 @@ with st.container(horizontal=True, key="nav_movil"):
                        (PAGINA_AYUDA, "Ayuda", ":material/help:")]:
         st.page_link(_p, label=_t, icon=_i)
 
-st.markdown(f'<div class="pie">Una herramienta de <b>Cívica</b> · civicacr.com · '
-            f'{visitas_totales():,} visitas'.replace(",", ".") +
-            ' · Los acuerdos se extraen con IA: verifique la información con el acta original.</div>',
+st.markdown('<div class="pie">Una herramienta de <b>Cívica</b> · civicacr.com · '
+            'Los acuerdos se extraen con IA: verifique la información con el acta original.</div>',
             unsafe_allow_html=True)
 if st.session_state.get("galleta_pendiente"):
     with st.container(key="galleta"):
