@@ -158,6 +158,14 @@ section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
 .st-key-pie_equipo {{ justify-content: center; margin-top: -6px; }}
 .st-key-nav_movil {{ display: none !important; }}
 .st-key-galleta {{ display: none; }}
+.camino {{ min-height: 120px; }}
+.camino .ic, .conjunto .ic {{ width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; font-size: 20px; }}
+.camino b {{ display: block; color: {AZUL}; font-size: 17px; margin: 10px 0 4px; }}
+.camino p {{ color: #3D5A6E; font-size: 14px; line-height: 1.45; margin: 0; }}
+.conjunto {{ display: flex; gap: 10px; align-items: center; }}
+.conjunto b {{ display: block; color: {AZUL}; font-size: 16px; }}
+.conjunto span:not(.ic) {{ color: {GRIS_TEXTO}; font-size: 12px; }}
+.conj-desc {{ color: #3D5A6E; font-size: 14px; line-height: 1.45; margin: 8px 0 2px; }}
 .cal-leyenda {{ display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: {GRIS_TEXTO}; margin: 2px 0 8px; }}
 .cal-leyenda i, .cal-cab i {{ display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 5px;
                              font-style: normal; font-weight: 800; font-size: 12px; margin-right: 6px; }}
@@ -1629,8 +1637,8 @@ def pagina_canton():
         with k1, st.container(border=True, key="caja_compartir", height="stretch"):
             bloque_compartir(elegido, P, "canton", anio)
         with k2, st.container(border=True, key="caja_informe", height="stretch"):
-            st.markdown("#### Informe en PDF")
-            st.caption("Un documento con el diseño de Cívica para imprimir o enviar.")
+            st.markdown("#### Informe y datos")
+            st.caption("Un informe en PDF con el diseño de Cívica para imprimir o enviar.")
             con_lista = st.checkbox("Incluir la lista completa de acuerdos", value=False,
                                     key=f"lista_{elegido}_{anio}",
                                     help="Agrega al final cada acuerdo con su texto. El informe queda más largo.")
@@ -1648,6 +1656,42 @@ def pagina_canton():
                 ci2.download_button("Descargar PDF", st.session_state[clave_inf], f"Informe acuerdos {elegido}.pdf",
                                     "application/pdf", type="primary", width="stretch", icon=":material/download:",
                                     key=f"dl_{clave_inf}")
+            st.divider()
+            st.markdown("**Paquete de datos del cantón**")
+            st.caption("Todo en un archivo comprimido (ZIP): acuerdos y asistencia en Excel, lista de actas e informe en PDF.")
+            clave_zip = f"zip_{elegido}_{anio}"
+            if st.button("Preparar paquete", key=f"btn_{clave_zip}", width="stretch", icon=":material/inventory_2:"):
+                import zipfile
+                with st.spinner("Armando el paquete…"):
+                    cols_a = [c for c in ["canton", "provincia", "fecha", "sesion", "numero", "titulo", "texto", "tema",
+                                          "subtema", "votacion", "firme"] if c in P]
+                    A_c = ASIS[ASIS.canton == elegido]
+                    if anio != "Todos":
+                        A_c = A_c[A_c.anio == anio]
+                    act_c = actas_todas[(actas_todas.canton == elegido) & (actas_todas.estado == "publicada")]
+                    if anio != "Todos":
+                        act_c = act_c[act_c.fecha.str[:4] == anio]
+                    pdf = informe.generar(elegido, provincia_de(elegido), P, resto,
+                                          f"Año {anio}" if anio != "Todos" else "Todos los años cargados", COLOR_TEMA,
+                                          st.session_state.get(f"ia_perfil_{elegido}_{anio}"), incluir_acuerdos=False)
+                    b = io.BytesIO()
+                    with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
+                        z.writestr(f"Acuerdos {elegido}.xlsx", _excel({"Acuerdos": P[cols_a]}))
+                        if len(A_c):
+                            z.writestr(f"Asistencia {elegido}.xlsx", _excel({"Asistencia": A_c[[
+                                "fecha", "sesion", "nombre", "cargo", "nota", "estado", "sustituye_a"]]}))
+                        z.writestr(f"Actas {elegido}.csv",
+                                   act_c[["archivo", "sesion", "fecha"]].to_csv(index=False).encode("utf-8-sig"))
+                        z.writestr(f"Informe {elegido}.pdf", pdf)
+                        z.writestr("LEAME.txt", (f"Datos del cantón de {elegido} - Acuerdos municipales de Cívica\n{APP_URL}\n"
+                                                 f"Licencia: {LICENCIA}\nLos acuerdos se extraen con IA: verifique con el acta "
+                                                 "original.\n").encode("utf-8"))
+                    st.session_state[clave_zip] = b.getvalue()
+                    evento("paquete_canton", elegido)
+            if st.session_state.get(clave_zip):
+                st.download_button(f"Descargar paquete de {elegido}", st.session_state[clave_zip], f"Datos {elegido}.zip",
+                                   "application/zip", type="primary", width="stretch", icon=":material/download:",
+                                   key=f"dl_{clave_zip}")
         titulo_ayuda("Resumen del cantón con IA",
                      "La inteligencia artificial resume las prioridades del concejo de este cantón. Si lo genera antes "
                      "de preparar el informe PDF, también se incluye en el informe.")
@@ -1738,66 +1782,158 @@ DICCIONARIO = pd.DataFrame([
 ], columns=["Columna", "Descripción"])
 
 
+def _conjuntos_publicos():
+    """Tablas públicas listas para descargar."""
+    actas_pub = actas_todas[actas_todas.estado == "publicada"].drop(
+        columns=["huella", "subido_por", "revisado_por", "revisado_en", "estado"], errors="ignore")
+    publico = df.drop(columns=["anio", "estado"], errors="ignore")
+    cols = [c for c in ["id", "acta_id", "canton", "provincia", "fecha", "sesion", "numero", "titulo", "texto",
+                        "tema", "subtema", "votacion", "firme", "manual"] if c in publico]
+    publico = publico[cols].sort_values(["fecha", "canton"], ascending=[False, True])
+    asis_pub = (ASIS[["acta_id", "canton", "fecha", "sesion", "nombre", "cargo", "nota", "estado", "sustituye_a"]]
+                .sort_values(["canton", "fecha", "cargo"]) if not ASIS.empty else pd.DataFrame())
+    resumen_ct = df.groupby(["provincia", "canton", "tema"]).size().reset_index(name="acuerdos")
+    return publico, asis_pub, actas_pub.drop(columns=["creado"], errors="ignore"), resumen_ct, actas_pub
+
+
+def _excel(hojas: dict) -> bytes:
+    b = io.BytesIO()
+    with pd.ExcelWriter(b, engine="openpyxl") as w:
+        for nombre, d in hojas.items():
+            if d is not None and len(d.columns):
+                d.to_excel(w, sheet_name=nombre[:31], index=False)
+    return b.getvalue()
+
+
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
 def seccion_datos_abiertos():
     if df.empty:
         st.info("Todavía no hay datos para descargar.")
         return
-    actas_pub = actas_todas[actas_todas.estado == "publicada"].drop(
-        columns=["huella", "subido_por", "revisado_por", "revisado_en", "estado"], errors="ignore")
-    ultima = pd.to_datetime(actas_pub.creado.max(), unit="s").strftime("%Y-%m-%d") if len(actas_pub) else "—"
-    tarjetas([("📄", f"{len(df):,}".replace(",", "."), "acuerdos", AZUL),
-              ("🗂️", len(actas_pub), "actas procesadas", VERDE),
-              ("📍", df.canton.nunique(), "cantones", AMARILLO),
-              ("🔄", ultima, "última actualización", NARANJA)])
-    publico = df.drop(columns=["anio", "estado"], errors="ignore")
-    cols_orden = [c for c in ["id", "acta_id", "canton", "provincia", "fecha", "sesion", "numero", "titulo",
-                              "texto", "tema", "subtema", "votacion", "firme", "manual"] if c in publico]
-    publico = publico[cols_orden].sort_values(["fecha", "canton"], ascending=[False, True])
-    with st.container(border=True):
-        titulo_ayuda("Descargas",
-                     "**CSV** y **Excel** se abren en cualquier hoja de cálculo. **JSON** sirve para programar. "
-                     "El resumen cantón × tema trae los conteos ya calculados.")
-        d1, d2, d3 = st.columns(3)
-        d1.download_button("Acuerdos · CSV", publico.to_csv(index=False).encode("utf-8-sig"),
-                           "acuerdos_municipales.csv", "text/csv", width="stretch", icon=":material/download:",
-                           on_click=evento, args=("descarga_datos", "CSV"))
-        xls_pub = io.BytesIO()
-        publico.to_excel(xls_pub, index=False)
-        d2.download_button("Acuerdos · Excel", xls_pub.getvalue(), "acuerdos_municipales.xlsx",
-                           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                           width="stretch", icon=":material/table_view:", on_click=evento,
-                           args=("descarga_datos", "Excel"))
-        d3.download_button("Acuerdos · JSON", publico.to_json(orient="records", force_ascii=False, indent=1),
-                           "acuerdos_municipales.json", "application/json", width="stretch",
-                           icon=":material/data_object:", on_click=evento, args=("descarga_datos", "JSON"))
-        e1, e2, e3 = st.columns(3)
-        resumen_ct = df.groupby(["provincia", "canton", "tema"]).size().reset_index(name="acuerdos")
-        e1.download_button("Resumen cantón × tema · CSV", resumen_ct.to_csv(index=False).encode("utf-8-sig"),
-                           "resumen_canton_tema.csv", "text/csv", width="stretch", icon=":material/download:")
-        e2.download_button("Lista de actas · CSV",
-                           actas_pub.drop(columns=["creado"], errors="ignore").to_csv(index=False).encode("utf-8-sig"),
-                           "actas_procesadas.csv", "text/csv", width="stretch", icon=":material/download:")
-        e3.download_button("Tesauro · TXT", texto_tesauro().encode("utf-8"), "tesauro_civica.txt", "text/plain",
-                           width="stretch", icon=":material/download:")
-        if not ASIS.empty:
-            asis_pub = ASIS[["acta_id", "canton", "fecha", "sesion", "nombre", "cargo", "nota", "estado",
-                             "sustituye_a"]].sort_values(["canton", "fecha", "cargo"])
-            f1, _, _ = st.columns(3)
-            f1.download_button("Asistencia al concejo · CSV", asis_pub.to_csv(index=False).encode("utf-8-sig"),
-                               "asistencia_concejos.csv", "text/csv", width="stretch", icon=":material/groups:",
-                               on_click=evento, args=("descarga_datos", "Asistencia"))
-    c1, c2 = st.columns([3, 2], gap="large")
-    with c1:
-        st.markdown("#### Diccionario de datos")
+    publico, asis_pub, actas_csv, resumen_ct, actas_pub = _conjuntos_publicos()
+    ultima = (pd.to_datetime(actas_pub.creado.max(), unit="s").strftime("%Y-%m-%d") if len(actas_pub) else "")
+
+    # D · ¿Qué quiere hacer?
+    titulo_ayuda("¿Qué quiere hacer?", "Escoja el camino según lo que necesita. No hace falta saber de formatos: "
+                                      "si solo quiere ver los datos, use el Excel.")
+    panel = st.session_state.get("datos_panel")
+    k1, k2, k3 = st.columns(3)
+    with k1, st.container(border=True, key="camino_excel", height="stretch"):
+        st.markdown('<div class="camino"><span class="ic" style="background:#E1F2EF">📗</span><b>Ver los datos en Excel</b>'
+                    '<p>Para cualquier persona. Un solo archivo con hojas de acuerdos, asistencia, actas y resumen.</p></div>',
+                    unsafe_allow_html=True)
+        st.download_button("Descargar Excel", _excel({"Acuerdos": publico, "Asistencia": asis_pub, "Actas": actas_csv,
+                                                      "Resumen cantón y tema": resumen_ct}),
+                           "datos_acuerdos_municipales.xlsx", XLSX, type="primary", width="stretch",
+                           icon=":material/download:", on_click=evento, args=("descarga_datos", "Excel completo"),
+                           key="dl_excel_todo")
+    with k2, st.container(border=True, key="camino_analizar", height="stretch"):
+        st.markdown('<div class="camino"><span class="ic" style="background:#E3EEF2">📊</span><b>Analizar o investigar</b>'
+                    '<p>Para periodismo e investigación. Cada conjunto de datos por separado en CSV, con su diccionario.</p></div>',
+                    unsafe_allow_html=True)
+        if st.button("Ocultar archivos" if panel == "analizar" else "Ver archivos", width="stretch",
+                     icon=":material/folder_open:", key="btn_analizar"):
+            st.session_state["datos_panel"] = None if panel == "analizar" else "analizar"
+            st.rerun()
+    with k3, st.container(border=True, key="camino_json", height="stretch"):
+        st.markdown('<div class="camino"><span class="ic" style="background:#FAEEDA">🔗</span><b>Programar o conectar</b>'
+                    '<p>Para desarrolladores. Los datos en formato JSON, listos para otra herramienta o sistema.</p></div>',
+                    unsafe_allow_html=True)
+        if st.button("Ocultar JSON" if panel == "json" else "Ver JSON", width="stretch", icon=":material/data_object:",
+                     key="btn_json"):
+            st.session_state["datos_panel"] = None if panel == "json" else "json"
+            st.rerun()
+
+    if panel == "analizar":
+        # A · Catálogo de conjuntos de datos
+        with st.container(border=True, key="catalogo"):
+            st.markdown("#### Archivos para análisis")
+            catalogo = [
+                ("📄", "#E3EEF2", "Acuerdos", "Cada acuerdo con cantón, sesión, fecha, título, texto, tema y votación.",
+                 f"{len(publico):,} filas".replace(",", "."), publico, "acuerdos_municipales"),
+                ("👥", "#E1F2EF", "Asistencia al concejo", "Quién estuvo en cada sesión, su cargo y si sustituyó a alguien.",
+                 f"{len(asis_pub):,} filas".replace(",", "."), asis_pub, "asistencia_concejos"),
+                ("🗂️", "#FAEEDA", "Actas procesadas", "Lista de actas publicadas con su cantón, sesión y fecha.",
+                 f"{len(actas_csv)} filas", actas_csv, "actas_procesadas"),
+                ("📊", "#FBE6DC", "Resumen cantón × tema", "Cantidad de acuerdos por cantón y tema, ya calculada.",
+                 f"{len(resumen_ct)} filas", resumen_ct, "resumen_canton_tema"),
+            ]
+            cols = st.columns(2)
+            for i, (ic, bg, nom, desc, filas, d, archivo) in enumerate(catalogo):
+                with cols[i % 2], st.container(border=True):
+                    st.markdown(f'<div class="conjunto"><span class="ic" style="background:{bg}">{ic}</span><div><b>{nom}</b>'
+                                f'<span>{filas}</span></div></div><p class="conj-desc">{desc}</p>', unsafe_allow_html=True)
+                    b1, b2 = st.columns(2)
+                    b1.download_button("CSV", d.to_csv(index=False).encode("utf-8-sig") if len(d.columns) else b"",
+                                       f"{archivo}.csv", "text/csv", width="stretch", icon=":material/download:",
+                                       key=f"cat_csv_{archivo}", disabled=d.empty,
+                                       on_click=evento, args=("descarga_datos", f"{nom} CSV"))
+                    b2.download_button("Excel", _excel({nom: d}) if len(d.columns) else b"", f"{archivo}.xlsx", XLSX,
+                                       width="stretch", icon=":material/table_view:", key=f"cat_xls_{archivo}",
+                                       disabled=d.empty, on_click=evento, args=("descarga_datos", f"{nom} Excel"))
+            st.download_button("Tesauro de temas · TXT", texto_tesauro().encode("utf-8"), "tesauro_civica.txt",
+                               "text/plain", icon=":material/sell:", type="tertiary", key="cat_tesauro")
+    elif panel == "json":
+        with st.container(border=True, key="panel_json"):
+            st.markdown("#### Datos en JSON")
+            st.caption("Cada archivo es una lista de registros con los mismos campos del diccionario de datos.")
+            j1, j2 = st.columns(2)
+            j1.download_button("Acuerdos · JSON", publico.to_json(orient="records", force_ascii=False, indent=1),
+                               "acuerdos_municipales.json", "application/json", width="stretch",
+                               icon=":material/data_object:", key="json_acu", on_click=evento,
+                               args=("descarga_datos", "JSON"))
+            j2.download_button("Asistencia · JSON", asis_pub.to_json(orient="records", force_ascii=False, indent=1)
+                               if len(asis_pub) else "[]", "asistencia_concejos.json", "application/json",
+                               width="stretch", icon=":material/data_object:", key="json_asis")
+
+    # F · Explorar aquí mismo y descargar lo que ve
+    st.space("small")
+    titulo_ayuda("Explore los acuerdos aquí mismo",
+                 "Busque, filtre y ordene sin descargar nada. Toque el título de una columna para ordenarla. "
+                 "Cuando encuentre lo que busca, descargue exactamente esa vista.")
+    f1, f2, f3, f4 = st.columns([2, 1.2, 0.8, 1.3])
+    q = f1.text_input("Buscar", placeholder="Ej.: camino, becas, patente", key="dx_q")
+    cant = f2.selectbox("Cantón", ["Todos"] + sorted(df.canton.unique(), key=norm), key="dx_cant")
+    anios = sorted([a for a in df.anio.unique() if str(a).isdigit()], reverse=True)
+    anio = f3.selectbox("Año", ["Todos"] + anios, key="dx_anio")
+    tema = f4.selectbox("Tema", ["Todos"] + sorted(df.tema.unique(), key=norm), key="dx_tema")
+    V = publico.copy()
+    if cant != "Todos":
+        V = V[V.canton == cant]
+    if anio != "Todos":
+        V = V[V.fecha.str[:4] == anio]
+    if tema != "Todos":
+        V = V[V.tema == tema]
+    if q.strip():
+        nq = norm(q)
+        V = V[(V.titulo.map(norm) + " " + V.texto.map(norm)).str.contains(re.escape(nq), na=False)]
+    st.dataframe(V[["canton", "fecha", "sesion", "titulo", "tema", "votacion", "firme"]], hide_index=True,
+                 width="stretch", height=380,
+                 column_config={"canton": "Cantón", "fecha": st.column_config.TextColumn("Fecha", width="small"),
+                                "sesion": "Sesión", "titulo": st.column_config.TextColumn("Acuerdo", width="large"),
+                                "tema": "Tema", "votacion": "Votación",
+                                "firme": st.column_config.CheckboxColumn("En firme", width="small")})
+    v1, v2, v3 = st.columns([2, 1, 1], vertical_alignment="center")
+    v1.markdown(f"**{len(V):,}** acuerdos encontrados".replace(",", "."))
+    v2.download_button(f"Descargar estos {len(V)} · Excel", _excel({"Acuerdos": V}), "acuerdos_seleccion.xlsx", XLSX,
+                       type="primary", width="stretch", icon=":material/download:", key="dx_xls", disabled=V.empty,
+                       on_click=evento, args=("descarga_datos", "Vista Excel"))
+    v3.download_button("CSV", V.to_csv(index=False).encode("utf-8-sig"), "acuerdos_seleccion.csv", "text/csv",
+                       width="stretch", icon=":material/download:", key="dx_csv", disabled=V.empty)
+
+    # Diccionario y licencia, plegados
+    st.space("small")
+    e1, e2 = st.columns(2)
+    with e1.expander("Diccionario de datos", icon=":material/menu_book:"):
         st.dataframe(DICCIONARIO, hide_index=True, width="stretch")
-    with c2:
-        st.markdown("#### Licencia y forma de citar")
+    with e2.expander("Licencia y forma de citar", icon=":material/license:"):
         st.write(f"**Licencia:** {LICENCIA}. Puede usar, compartir y adaptar los datos indicando la fuente.")
-        st.write("**Cómo citar:**")
-        st.code(f"Cívica ({ultima[:4]}). Acuerdos municipales de Costa Rica [conjunto de datos]. "
+        st.code(f"Cívica ({(ultima or '2026')[:4]}). Acuerdos municipales de Costa Rica [conjunto de datos]. "
                 f"Disponible en {APP_URL}", language=None)
-        st.caption("Los acuerdos se extraen y clasifican con inteligencia artificial a partir de las actas "
-                   "municipales. Pueden contener errores: verifique con el acta original.")
+        st.caption("Los acuerdos se extraen y clasifican con inteligencia artificial a partir de las actas municipales. "
+                   "Pueden contener errores: verifique con el acta original.")
 
 
 def seccion_acerca():
@@ -1856,7 +1992,11 @@ def seccion_acerca():
 
 def pagina_datos():
     barra_superior()
-    cabecera("Datos", "Datos abiertos", "Descargue toda la información libremente, en Excel, CSV o JSON.")
+    actas_n = int((actas_todas.estado == "publicada").sum()) if len(actas_todas) else 0
+    ult = actas_todas[actas_todas.estado == "publicada"].creado.max() if actas_n else None
+    cabecera("Datos", "Datos abiertos", "Use, descargue y comparta la información libremente.", cifras=[
+        (f"{len(df):,}".replace(",", "."), "acuerdos"), (actas_n, "actas"), (df.canton.nunique(), "cantones"),
+        (fecha_palabras(pd.to_datetime(ult, unit="s").strftime("%Y-%m-%d")) if ult else "—", "actualizado")])
     seccion_datos_abiertos()
 
 
