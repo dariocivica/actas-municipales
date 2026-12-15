@@ -2538,6 +2538,67 @@ def _guardar_solicitada(clave: str, nota: str | None):
     almacen.guardar_config("control_solicitadas", json.dumps(sol, ensure_ascii=False))
 
 
+def _leer_asignaciones() -> dict:
+    try:
+        return json.loads(almacen.leer_config("asignaciones") or "{}")
+    except (ValueError, TypeError):
+        return {}
+
+
+def panel_asignaciones(asig: dict):
+    """Solo Administradores: qué persona revisa cada cantón."""
+    U = almacen.usuarios_df()
+    U = U[U.activo.astype(bool)] if len(U) else U
+    nombres = {r.usuario: (r.nombre or r.usuario) for r in U.itertuples()} if len(U) else {}
+    SIN = "Sin asignar"
+    opciones = [SIN] + [f"{n} ({u})" for u, n in nombres.items()]
+    a_texto = {u: f"{n} ({u})" for u, n in nombres.items()}
+    with st.expander("Asignar cantones al equipo", icon=":material/assignment_ind:"):
+        if not nombres:
+            st.info("Primero cree usuarios en la pestaña **Usuarios**.")
+            return
+        st.caption("Escoja quién revisa cada cantón. Cada persona podrá ver «Solo mis cantones» en este calendario.")
+        g1, g2 = st.columns([1, 1])
+        provs = ["Todas"] + list(PROVINCIAS)
+        pa = g1.selectbox("Provincia", provs, key="asig_prov")
+        solo_sin = g2.toggle("Solo cantones sin asignar", key="asig_sin")
+        lista = [c for c in CANTONES if pa == "Todas" or provincia_de(c) == pa]
+        if solo_sin:
+            lista = [c for c in lista if not asig.get(c)]
+        A = pd.DataFrame({"Cantón": lista, "Provincia": [provincia_de(c) for c in lista],
+                          "Responsable": [a_texto.get(asig.get(c, ""), SIN) for c in lista]})
+        ed = st.data_editor(A, hide_index=True, width="stretch", disabled=["Cantón", "Provincia"],
+                            key=f"asig_ed_{pa}_{solo_sin}", height=min(36 * len(A) + 40, 420),
+                            column_config={"Responsable": st.column_config.SelectboxColumn(
+                                "Responsable", options=opciones, width="medium")})
+        h1, h2, h3 = st.columns([1.2, 1.6, 1])
+        masivo = h1.selectbox("Asignar todos los de la lista a", opciones, key="asig_masivo")
+        if h2.button("Aplicar a toda la lista", key="asig_aplicar", width="stretch"):
+            ed["Responsable"] = masivo
+            st.session_state["asig_tmp"] = ed
+        if "asig_tmp" in st.session_state:
+            ed = st.session_state["asig_tmp"]
+            st.caption(f"Se asignarán {len(ed)} cantones a {masivo}. Toque **Guardar** para confirmar.")
+        if h3.button("Guardar", type="primary", key="asig_guardar", width="stretch", icon=":material/save:"):
+            inverso = {v: k for k, v in a_texto.items()}
+            nueva = dict(asig)
+            for r in ed.itertuples():
+                u = inverso.get(r.Responsable or "", "")
+                if u:
+                    nueva[r.Cantón] = u
+                else:
+                    nueva.pop(r.Cantón, None)
+            almacen.guardar_config("asignaciones", json.dumps(nueva, ensure_ascii=False))
+            almacen.registrar(quien(), "Asignó cantones", f"{len(ed)} cantones revisados")
+            st.session_state.pop("asig_tmp", None)
+            st.success("Asignaciones guardadas.")
+            st.rerun()
+        # Resumen por persona
+        conteo = pd.Series(list(asig.values())).map(lambda u: nombres.get(u, u)).value_counts()
+        if len(conteo):
+            st.caption("Cantones por persona: " + " · ".join(f"**{n}** {c}" for n, c in conteo.items()))
+
+
 def seccion_calendario():
     st.write("Cada fila es un cantón y cada columna un número de sesión. Se actualiza solo: cuando se sube un acta, "
              "su cuadro se pone verde. **Toque un cuadro** para ver el detalle o marcarlo como solicitado o sin sesión.")
@@ -2554,6 +2615,20 @@ def seccion_calendario():
     prov = f3.selectbox("Provincia", provs, key="cal_prov")
     todos = f4.toggle("Incluir cantones sin actas", value=False, key="cal_todos")
 
+    asig = _leer_asignaciones()
+    if puede("usuarios"):
+        panel_asignaciones(asig)
+    yo = quien()
+    mios_hay = any(v == yo for v in asig.values())
+    solo_mios = st.toggle("Solo mis cantones", value=mios_hay and not puede("usuarios"), key="cal_mios",
+                          disabled=not mios_hay,
+                          help=None if mios_hay else "Todavía no tiene cantones asignados.")
+    nombres_u = {}
+    try:
+        U = almacen.usuarios_df()
+        nombres_u = {r.usuario: (r.nombre or r.usuario).split()[0] for r in U.itertuples()}
+    except Exception:
+        pass
     solicitadas = _leer_solicitadas()
     Y = prep[(prep.anio_s == anio)]
     T = Y[(Y.tipo == tipo) & Y.num.notna()]
@@ -2561,6 +2636,10 @@ def seccion_calendario():
     filas_c = sorted(set(cantones_y) | (set(CANTONES) if todos else set()), key=norm)
     if prov != "Todas":
         filas_c = [c for c in filas_c if provincia_de(c) == prov]
+    if solo_mios:
+        filas_c = [c for c in filas_c if asig.get(c) == yo]
+        filas_c = sorted(set(filas_c) | {c for c, u in asig.items() if u == yo and
+                                         (prov == "Todas" or provincia_de(c) == prov)}, key=norm)
     if not filas_c:
         st.info("No hay cantones con estos filtros.")
         return
@@ -2600,6 +2679,7 @@ def seccion_calendario():
                 esp += 1
         sin_num = int(((Y.canton == c) & Y.num.isna()).sum())
         fila["Avance"] = f"{sub} de {esp}" if esp else "—"
+        fila["Responsable"] = nombres_u.get(asig.get(c, ""), asig.get(c, "")) or ""
         fila["Sin número"] = sin_num or ""
         filas_vista.append(fila)
         resumen.append((sub, esp))
@@ -2617,19 +2697,22 @@ def seccion_calendario():
     def pintar(col):
         if col.name not in columnas:
             return [""] * len(col)
+        # (la columna «Revisa» no se pinta)
         return [f"background-color:{ESTADOS_CAL[estados[(c, col.name)]][1]};"
                 f"color:{ESTADOS_CAL[estados[(c, col.name)]][2]};text-align:center;font-weight:700"
                 for c in V["Cantón"]]
     estilo = V.style.apply(pintar, axis=0)
     cfg = {"Cantón": st.column_config.TextColumn("Cantón", pinned=True, width="medium"),
            "Avance": st.column_config.TextColumn("Avance", pinned=True, width="small"),
+           "Responsable": st.column_config.TextColumn("Revisa", pinned=True, width="small"),
            "Sin número": st.column_config.TextColumn("Sin n.º", width="small",
                                                      help="Actas de este año cuyo número de sesión no se pudo leer. "
                                                           "Corríjalo en «Control de actas».")}
     for n in columnas:
         cfg[n] = st.column_config.TextColumn(n, width=34)
     evento_sel = st.dataframe(estilo, hide_index=True, width="stretch", height=min(36 * len(V) + 40, 640),
-                              column_order=["Cantón", "Avance"] + columnas + ["Sin número"], column_config=cfg,
+                              column_order=["Cantón", "Responsable", "Avance"] + columnas + ["Sin número"],
+                              column_config=cfg,
                               on_select="rerun", selection_mode="single-cell", key=f"cal_{anio}_{tipo}_{prov}_{todos}")
     celdas = evento_sel.selection.get("cells", []) if evento_sel else []
     if not celdas:
@@ -2645,7 +2728,9 @@ def seccion_calendario():
     with st.container(border=True, key="cal_detalle"):
         sim, bg, fg, nom = ESTADOS_CAL[e]
         st.markdown(f'<div class="cal-cab"><i style="background:{bg};color:{fg}">{sim or "·"}</i>'
-                    f'<div><b>{esc(c)} · {tipo} {n}-{anio}</b><br><span>{nom}</span></div></div>',
+                    f'<div><b>{esc(c)} · {tipo} {n}-{anio}</b><br><span>{nom}'
+                    f'{" · revisa " + esc(nombres_u.get(asig.get(c, ""), asig.get(c, ""))) if asig.get(c) else ""}'
+                    f'</span></div></div>',
                     unsafe_allow_html=True)
         if e in ("subida", "revision"):
             for a in T[(T.canton == c) & (T.num == n)].itertuples():
