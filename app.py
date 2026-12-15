@@ -52,7 +52,7 @@ AZUL, VERDE, AMARILLO, NARANJA, AIRE = "#0B3954", "#4A9C93", "#F3B14C", "#EB6E38
 GRIS_TEXTO, LINEA = "#5A7184", "#E4E8EB"
 PALETA = [AZUL, VERDE, AMARILLO, NARANJA, "#5B86A3", "#8CCBC2", "#F7CF8E", "#F4A07C",
           "#2C5F7F", "#2E7A71", "#C78A2C", "#B8542A"]
-ESCALA = [[0, "#EEF5F4"], [0.45, VERDE], [1, AZUL]]
+ESCALA = [[0, "#DCEAF0"], [0.35, "#A9CCDA"], [0.6, "#5E9DB8"], [0.8, "#2C6A8C"], [1, AZUL]]  # un solo tono: azul Cívica
 SIN_COLOR = "#B9C3CB"
 
 pio.templates["civica"] = go.layout.Template(layout=dict(
@@ -183,6 +183,19 @@ section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
 .cal-mes td.tot, .cal-mes th.tot {{ background: none; color: {AZUL}; font-weight: 800; padding-left: 8px; width: 56px; }}
 .cal-mes th.tot {{ color: {GRIS_TEXTO}; font-weight: 600; }}
 .cal-mes-ley {{ display: flex; align-items: center; gap: 4px; font-size: 12px; color: {GRIS_TEXTO}; flex-wrap: wrap; }}
+.cal-mes-ley .paso-esc {{ display: inline-block; min-width: 34px; padding: 2px 6px; border-radius: 5px; text-align: center;
+                         font-weight: 700; font-size: 11px; }}
+.tabla-ct {{ overflow-x: auto; margin: 4px 0 6px; }}
+.tabla-ct table {{ border-collapse: separate; border-spacing: 4px; min-width: 100%; }}
+.tabla-ct th, .tabla-ct td {{ border: 0 !important; }}
+.tabla-ct th {{ background: none !important; color: {GRIS_TEXTO}; font-weight: 600; font-size: 12px; vertical-align: bottom;
+               text-align: center; padding: 0 2px 4px; min-width: 64px; line-height: 1.2; }}
+.tabla-ct th.sc {{ color: #8A97A1; font-style: italic; }}
+.tabla-ct th.fila {{ color: {AZUL}; text-align: left; font-size: 14px; white-space: nowrap; padding-right: 10px;
+                    vertical-align: middle; min-width: 0; }}
+.tabla-ct td {{ height: 36px; border-radius: 7px; text-align: center; font-weight: 800; font-size: 14px; }}
+.tabla-ct td.cero {{ background: #fff; color: #C2CBD2; box-shadow: inset 0 0 0 1px #EEF1F3; font-weight: 400; }}
+.tabla-ct td.sc {{ background: #EEF0F2; color: #5A7184; font-weight: 600; }}
 .cal-mes-ley i {{ display: inline-block; width: 16px; height: 16px; border-radius: 4px; vertical-align: -3px; }}
 .cal-mes-ley i.vacio {{ background: #F1F3F4; }}
 .cal-mes-ley .sep {{ margin-left: 14px; }}
@@ -790,14 +803,52 @@ MESES_LARGOS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", 
                 "octubre", "noviembre", "diciembre"]
 
 
+ESCALA_AZUL = [("#DCEAF0", AZUL), ("#A9CCDA", AZUL), ("#5E9DB8", "#FFFFFF"), ("#2C6A8C", "#FFFFFF"),
+               (AZUL, "#FFFFFF")]
+
+
+def rangos_escala(maximo: int) -> list:
+    """Cinco rangos que se ajustan a los datos de la vista: [(desde, hasta), …]."""
+    maximo = max(int(maximo), 1)
+    if maximo <= 5:
+        return [(i, i) for i in range(1, maximo + 1)]
+    cortes = [round(maximo * f) for f in (0.2, 0.4, 0.6, 0.8)] + [maximo]
+    rangos, desde = [], 1
+    for c in cortes:
+        c = max(c, desde)
+        rangos.append((desde, c))
+        desde = c + 1
+        if desde > maximo:
+            break
+    return rangos
+
+
+def tono(v: int, rangos: list):
+    """Color de fondo y de letra para el valor v. Con pocos valores se usan los tonos de los extremos."""
+    n = len(rangos)
+    for i, (a, b) in enumerate(rangos):
+        if a <= v <= b:
+            j = round(i * 4 / (n - 1)) if n > 1 else 4
+            return ESCALA_AZUL[j]
+    return ESCALA_AZUL[-1]
+
+
+def leyenda_escala(rangos: list) -> str:
+    partes = []
+    for a, b in rangos:
+        bg, fg = tono(a, rangos)
+        partes.append(f'<span class="paso-esc" style="background:{bg};color:{fg}">{a if a == b else f"{a}–{b}"}</span>')
+    return (f'<div class="cal-mes-ley">{"".join(partes)}<span class="sep"><i class="vacio"></i> Sin actas cargadas</span>'
+            '</div>')
+
+
 def calendario_meses(conteo: pd.Series):
     """Calendario: años en filas, meses en columnas. Mientras más oscuro el cuadro, más acuerdos."""
     conteo = conteo[conteo.index.str.match(r"^\d{4}-\d{2}$")]
     if conteo.empty:
         return
     anios = list(range(int(min(conteo.index)[:4]), int(max(conteo.index)[:4]) + 1))
-    maximo = max(int(conteo.max()), 1)
-    escala = [("#9FD3CC", AZUL), ("#4A9C93", "#FFFFFF"), ("#2C6A8C", "#FFFFFF"), (AZUL, "#FFFFFF")]
+    rangos = rangos_escala(int(conteo.max()))
     cab = "".join(f"<th>{m}</th>" for m in MESES_ES) + '<th class="tot">Total</th>'
     filas = ""
     for a in anios:
@@ -807,16 +858,14 @@ def calendario_meses(conteo: pd.Series):
             v = int(conteo.get(k, 0))
             total += v
             if v:
-                bg, fg = escala[min(int((v / maximo) * 4), 3) if v < maximo else 3]
+                bg, fg = tono(v, rangos)
                 celdas += (f'<td style="background:{bg};color:{fg}" title="{MESES_LARGOS[i - 1]} {a}: '
                            f'{v} acuerdo{"s" if v != 1 else ""}">{v}</td>')
             else:
                 celdas += f'<td class="vacio" title="{MESES_LARGOS[i - 1]} {a}: sin actas cargadas"></td>'
         filas += f'<tr><th class="anio">{a}</th>{celdas}<td class="tot">{total}</td></tr>'
-    leyenda = "".join(f'<span><i style="background:{bg}"></i></span>' for bg, _ in escala)
-    st.markdown(f'<div class="cal-mes"><table><tr><th></th>{cab}</tr>{filas}</table></div>'
-                f'<div class="cal-mes-ley"><span>Menos</span>{leyenda}<span>Más acuerdos</span>'
-                f'<span class="sep"><i class="vacio"></i> Sin actas cargadas</span></div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="cal-mes"><table><tr><th></th>{cab}</tr>{filas}</table></div>{leyenda_escala(rangos)}',
+                unsafe_allow_html=True)
 
 
 def linea_tiempo(D, clave):
@@ -917,7 +966,7 @@ def mapa(D, alto=560):
     principal = (D[D.tema != tz.SIN_CLASIFICAR].groupby("canton").tema.agg(lambda x: x.value_counts().index[0])
                  if len(D) else pd.Series(dtype=str))
     vmax = max(int(conteo.max()) if len(conteo) else 1, 1)
-    escala = [[0, "#CFE7E3"], [0.5, VERDE], [1, AZUL]]
+    escala = ESCALA  # un solo tono: azul Cívica
     fig = go.Figure()
     vistos = set()
     for f in sorted(geo["features"], key=lambda f: f["id"]):
@@ -1622,15 +1671,30 @@ def pagina_explorar():
         H = H if anio == "Todos" else H[H.anio == anio]
         st.caption("Cada celda indica cuántos acuerdos tomó un cantón sobre un tema.")
         piv = pd.crosstab(H.canton, H.tema)
-        piv = piv.loc[piv.sum(axis=1).sort_values(ascending=False).index,
-                      piv.sum().sort_values(ascending=False).index]
-        fig = px.imshow(piv, text_auto=True, aspect="auto", color_continuous_scale=ESCALA,
-                        labels=dict(x="Tema", y="Cantón", color="Acuerdos"))
-        fig.update_layout(height=max(320, 34 * len(piv) + 170), coloraxis_showscale=False)
-        fig.update_xaxes(side="top", tickangle=-40, tickfont=dict(size=12))
-        fig.update_yaxes(tickfont=dict(size=12))
-        fig.update_traces(textfont=dict(size=12))
-        st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key="g_calor")
+        temas_o = [t for t in piv.sum().sort_values(ascending=False).index if t != tz.SIN_CLASIFICAR]
+        if tz.SIN_CLASIFICAR in piv.columns:
+            temas_o.append(tz.SIN_CLASIFICAR)  # «Sin clasificar» al final, en gris
+        piv = piv.loc[piv.sum(axis=1).sort_values(ascending=False).index, temas_o]
+        validos_p = piv.drop(columns=[tz.SIN_CLASIFICAR], errors="ignore")
+        rangos = rangos_escala(int(validos_p.values.max()) if validos_p.size else 1)
+        cab = "".join(f'<th class="{"sc" if t == tz.SIN_CLASIFICAR else ""}"><span>{esc(t)}</span></th>' for t in temas_o)
+        filas = ""
+        for c, fila in piv.iterrows():
+            celdas = ""
+            for t in temas_o:
+                v = int(fila[t])
+                tip = f'{esc(c)} · {esc(t)}: {v} acuerdo{"s" if v != 1 else ""}'
+                if t == tz.SIN_CLASIFICAR:
+                    celdas += f'<td class="sc" title="{tip}">{v or ""}</td>'
+                elif v:
+                    bg, fg = tono(v, rangos)
+                    celdas += f'<td style="background:{bg};color:{fg}" title="{tip}">{v}</td>'
+                else:
+                    celdas += f'<td class="cero" title="{tip}">·</td>'
+            filas += f'<tr><th class="fila">{esc(c)}</th>{celdas}</tr>'
+        st.markdown(f'<div class="tabla-ct"><table><tr><th></th>{cab}</tr>{filas}</table></div>'
+                    f'{leyenda_escala(rangos).replace("Sin actas cargadas", "Sin acuerdos de ese tema · «Sin clasificar» en gris")}',
+                    unsafe_allow_html=True)
     titulo_ayuda("Análisis con IA",
                  "La inteligencia artificial lee los acuerdos de esta vista y escribe un resumen en lenguaje "
                  "sencillo. Está disponible para el equipo con sesión iniciada.")
