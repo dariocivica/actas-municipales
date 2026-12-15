@@ -75,3 +75,42 @@ def validar(terminos: list[Termino], tema: str, subtema: str) -> tuple[str, str]
         if norm(t.tema) == nt:
             return t.tema, ""
     return SIN_CLASIFICAR, ""
+
+
+# ---------- Clasificación por palabras clave (sin IA) ----------
+import re as _re
+
+
+def _frases(t: Termino) -> list[str]:
+    """Frases que identifican un subtema: su nombre y sus sinónimos, normalizados."""
+    fr = [t.subtema] + list(t.sinonimos) if t.subtema else list(t.sinonimos) + [t.tema]
+    return [norm(f) for f in fr if len(norm(f)) >= 3]
+
+
+def _aparece(frase: str, texto: str) -> bool:
+    return _re.search(r"(?<![a-z0-9ñ])" + _re.escape(frase) + r"(?![a-z0-9ñ])", texto) is not None
+
+
+def clasificar_por_palabras(terminos: list[Termino], texto: str, solo_frases: dict | None = None):
+    """Devuelve (tema, subtema, puntaje) del subtema cuyas palabras clave más aparecen en el texto.
+    Las frases de varias palabras pesan más. Si nada coincide, devuelve (SIN_CLASIFICAR, "", 0).
+    «solo_frases»: {etiqueta: [frases]} para buscar únicamente esas frases (p. ej. las palabras nuevas)."""
+    nt = norm(texto)
+    mejor = (SIN_CLASIFICAR, "", 0)
+    for t in terminos:
+        frases = solo_frases.get(t.etiqueta, []) if solo_frases is not None else _frases(t)
+        puntos = sum(len(f.split()) for f in frases if _aparece(f, nt))
+        if puntos > mejor[2]:
+            mejor = (t.tema, t.subtema, puntos)
+    return mejor
+
+
+def frases_nuevas(viejo: list[Termino], nuevo: list[Termino]) -> dict:
+    """Palabras clave que no estaban en el tesauro anterior: {etiqueta: [frases nuevas]}."""
+    antes = {t.etiqueta: set(_frases(t)) for t in viejo}
+    out = {}
+    for t in nuevo:
+        nuevas = [f for f in _frases(t) if f not in antes.get(t.etiqueta, set())]
+        if nuevas:
+            out[t.etiqueta] = nuevas
+    return out

@@ -177,7 +177,8 @@ section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
 .st-key-chips_filtros {{ flex-wrap: wrap; background: {AIRE}; border-radius: 999px; padding: 6px 10px 6px 16px;
                          margin: 0 0 16px; row-gap: 6px; }}
 .chips-tit {{ font-weight: 800; color: {AZUL}; font-size: 14px; margin-right: 2px; }}
-.st-key-chips_filtros [data-testid="stPopover"] button {{ border-radius: 999px; min-height: 36px; padding: 2px 14px; }}
+.st-key-chips_filtros [data-testid="stPopover"] button, .st-key-chips_filtros [data-testid="stButton"] button {{
+    border-radius: 999px; min-height: 36px; padding: 2px 14px; }}
 .st-key-chips_filtros [data-testid="stPopover"] button p {{ font-size: 14px; }}
 .st-key-chips_filtros [data-testid="stTextInputRootElement"] {{ border-radius: 999px; background: #fff; }}
 .st-key-chips_filtros input {{ border-radius: 999px; min-height: 36px; }}
@@ -1544,25 +1545,30 @@ def filtros_explorar():
     ss = st.session_state
 
     activos = any(ss.get(k) not in (None, "", "Todas", "Todos") for k in ("f_prov", "f_cant", "f_tema", "f_anio", "f_q"))
-    if ss.get("dispositivo") == "Teléfono":
-        caja = st.expander("Filtrar" + (" · filtros activos" if activos else ""), icon=":material/tune:",
-                           expanded=False)
-    else:
-        caja = st.container(key="filtros_lateral")
-    with caja:
-        if ss.get("dispositivo") != "Teléfono":
-            st.markdown('<div class="filtros-tit"><span class="material-icon">⚲</span>Filtrar</div>', unsafe_allow_html=True)
-        st.selectbox("Provincia", provs, key="f_prov")
-        st.selectbox("Cantón", opciones_cant, key="f_cant")
-        st.selectbox("Tema", temas_op, key="f_tema")
-        st.selectbox("Año", ["Todos"] + anios, key="f_anio")
+
+    def chip(nombre, valor, neutro):
+        return f"{nombre}: {valor}" if valor != neutro else nombre
+
+    with st.container(horizontal=True, vertical_alignment="center", gap="small", key="chips_filtros"):
+        st.markdown('<span class="chips-tit">Filtrar</span>', unsafe_allow_html=True)
+        with st.popover(chip("Provincia", ss["f_prov"], "Todas"), icon=":material/map:",
+                        type="primary" if ss["f_prov"] != "Todas" else "secondary"):
+            st.selectbox("Provincia", provs, key="f_prov")
+        with st.popover(chip("Cantón", ss["f_cant"], "Todos"), icon=":material/location_on:",
+                        type="primary" if ss["f_cant"] != "Todos" else "secondary"):
+            st.selectbox("Cantón", opciones_cant, key="f_cant")
+        with st.popover(chip("Tema", ss["f_tema"], "Todos"), icon=":material/sell:",
+                        type="primary" if ss["f_tema"] != "Todos" else "secondary"):
+            st.selectbox("Tema", temas_op, key="f_tema")
+        with st.popover(chip("Año", ss["f_anio"], "Todos"), icon=":material/calendar_month:",
+                        type="primary" if ss["f_anio"] != "Todos" else "secondary"):
+            st.selectbox("Año", ["Todos"] + anios, key="f_anio")
         if ss.get("f_q"):
-            st.button(f"Palabras: «{ss['f_q']}»  ✕", key="quitar_q", type="secondary", width="stretch",
-                      on_click=lambda: st.session_state.__setitem__("f_q", ""),
-                      help="Quitar la búsqueda por palabras")
+            st.button(f"Palabras: «{ss['f_q']}»  ✕", key="quitar_q", type="primary",
+                      on_click=lambda: st.session_state.__setitem__("f_q", ""), help="Quitar la búsqueda por palabras")
         if activos:
             st.button("Quitar filtros", icon=":material/filter_alt_off:", type="tertiary", on_click=_limpiar_filtros,
-                      key="limpiar_filtros", width="stretch")
+                      key="limpiar_filtros")
     prov, cant, tema, anio, q = ss["f_prov"], ss["f_cant"], ss["f_tema"], ss["f_anio"], ss.get("f_q", "")
     A = base_p
     if cant != "Todos":
@@ -1663,91 +1669,88 @@ def pagina_explorar():
     consulta_txt = (q.strip() if buscar else "") or atajo
     if consulta_txt:
         ir_a_busqueda(consulta_txt)
-    col_f, col_c = st.columns([1, 3.4], gap="large")
-    with col_f:
-        A, alcance, prov, anio = filtros_explorar()
-    with col_c:
-        sesiones = A[["canton", "sesion", "acta_id"]].drop_duplicates().shape[0]
-        validos = A[A.tema != tz.SIN_CLASIFICAR]
-        etiqueta_slot.markdown(f'<div class="etiqueta">{esc("Explorar" if alcance == "Todo el país" else "Explorar · " + alcance)}'
-                               '</div>', unsafe_allow_html=True)
-        tema_top = esc(validos.tema.mode().iat[0]) if len(validos) else "—"
-        cifras_slot.markdown(
-            f'<div class="cifras-linea"><span><b>{len(A):,}</b> acuerdos</span>'.replace(",", ".") +
-            f'<span><b>{sesiones}</b> sesiones</span><span>tema más frecuente: <b>{tema_top}</b></span></div>',
-            unsafe_allow_html=True)
-        if A.empty:
-            st.info("No hay acuerdos con estos filtros. Pruebe quitando alguno.", icon=":material/filter_alt_off:")
-            return
-        c1, c2 = st.columns(2, gap="large")
-        with c1:
-            with st.container(border=True):
-                titulo_ayuda("¿Sobre qué se decide?",
-                             "Cada bloque es un **tema** del tesauro: mientras más grande, más acuerdos tiene. "
-                             "**Toque un tema** para ver solo sus acuerdos en toda la página. Con «Lista» los ve en orden.")
-                vista_t = st.segmented_control("Vista de temas", ["Mosaico", "Lista"], default="Mosaico",
-                                               key="vista_temas", label_visibility="collapsed") or "Mosaico"
-                if vista_t == "Mosaico":
-                    fig_m, temas_m = mosaico_temas(A)
-                    st.plotly_chart(fig_m, width="stretch", config={"displayModeBar": False, "staticPlot": True},
-                                    key="g_mosaico")
-                    actual = st.session_state.get("f_tema", "Todos")
-                    st.session_state["pills_tema"] = actual if actual in temas_m else None
-                    st.pills("Filtrar por tema", temas_m, key="pills_tema", label_visibility="collapsed",
-                             on_change=lambda: st.session_state.__setitem__(
-                                 "f_tema", st.session_state.get("pills_tema") or "Todos"))
-                else:
-                    L = lista_temas(A)
-                    st.dataframe(L, hide_index=True, width="stretch", key="g_lista", height=min(36 * len(L) + 40, 430),
-                                 on_select=lambda: _elegir_tema("g_lista", list(L.tema)), selection_mode="single-row",
-                                 column_config={"n": st.column_config.NumberColumn("", width=36),
-                                                "tema": st.column_config.TextColumn("Tema", width="medium"),
-                                                "acuerdos": st.column_config.NumberColumn("Acuerdos", width="small"),
-                                                "porcentaje": st.column_config.ProgressColumn(
-                                                    "Porcentaje", format="%.0f %%", min_value=0, max_value=100)})
-                st.caption("Toque un tema para ver solo sus acuerdos en toda la página.")
-        with c2:
-            with st.container(border=True):
-                titulo_ayuda("¿Dónde se decide?",
-                             "Cada zona es un **cantón**. Mientras más oscuro, más acuerdos tomó. Pase el dedo o el "
-                             "mouse sobre un cantón para ver su tema principal. Con «Tema más frecuente» cada cantón "
-                             "se pinta con el color de su tema principal.")
-                mapa(A, alto=460)
+    A, alcance, prov, anio = filtros_explorar()
+    sesiones = A[["canton", "sesion", "acta_id"]].drop_duplicates().shape[0]
+    validos = A[A.tema != tz.SIN_CLASIFICAR]
+    etiqueta_slot.markdown(f'<div class="etiqueta">{esc("Explorar" if alcance == "Todo el país" else "Explorar · " + alcance)}'
+                           '</div>', unsafe_allow_html=True)
+    tema_top = esc(validos.tema.mode().iat[0]) if len(validos) else "—"
+    cifras_slot.markdown(
+        f'<div class="cifras-linea"><span><b>{len(A):,}</b> acuerdos</span>'.replace(",", ".") +
+        f'<span><b>{sesiones}</b> sesiones</span><span>tema más frecuente: <b>{tema_top}</b></span></div>',
+        unsafe_allow_html=True)
+    if A.empty:
+        st.info("No hay acuerdos con estos filtros. Pruebe quitando alguno.", icon=":material/filter_alt_off:")
+        return
+    c1, c2 = st.columns(2, gap="large")
+    with c1:
         with st.container(border=True):
-            titulo_ayuda("Acuerdos por mes",
-                         "Cuántos acuerdos se tomaron cada mes. El número sobre cada barra es la cantidad. Con "
-                         "«Ver un tema» puede ver solo los acuerdos de un tema. Un mes vacío puede ser un mes sin "
-                         "actas cargadas.")
-            linea_tiempo(A, "explorar")
-        with st.expander("Ver la tabla de cantones y temas", icon=":material/grid_on:"):
-            H = df if prov == "Todas" else df[df.provincia == prov]
-            H = H if anio == "Todos" else H[H.anio == anio]
-            st.caption("Cada celda indica cuántos acuerdos tomó un cantón sobre un tema.")
-            piv = pd.crosstab(H.canton, H.tema)
-            temas_o = [t for t in piv.sum().sort_values(ascending=False).index if t != tz.SIN_CLASIFICAR]
-            if tz.SIN_CLASIFICAR in piv.columns:
-                temas_o.append(tz.SIN_CLASIFICAR)  # «Sin clasificar» al final, en gris
-            piv = piv.loc[piv.sum(axis=1).sort_values(ascending=False).index, temas_o]
-            validos_p = piv.drop(columns=[tz.SIN_CLASIFICAR], errors="ignore")
-            rangos = rangos_escala(int(validos_p.values.max()) if validos_p.size else 1)
-            cab = "".join(f'<th class="{"sc" if t == tz.SIN_CLASIFICAR else ""}"><span>{esc(t)}</span></th>' for t in temas_o)
-            filas = ""
-            for c, fila in piv.iterrows():
-                celdas = ""
-                for t in temas_o:
-                    v = int(fila[t])
-                    tip = f'{esc(c)} · {esc(t)}: {v} acuerdo{"s" if v != 1 else ""}'
-                    if t == tz.SIN_CLASIFICAR:
-                        celdas += f'<td class="sc" title="{tip}">{v or ""}</td>'
-                    elif v:
-                        bg, fg = tono(v, rangos)
-                        celdas += f'<td style="background:{bg};color:{fg}" title="{tip}">{v}</td>'
-                    else:
-                        celdas += f'<td class="cero" title="{tip}">·</td>'
-                filas += f'<tr><th class="fila">{esc(c)}</th>{celdas}</tr>'
-            st.markdown(f'<div class="tabla-ct"><table><tr><th></th>{cab}</tr>{filas}</table></div>'
-                        f'{leyenda_escala(rangos).replace("Sin actas cargadas", "Sin acuerdos de ese tema · «Sin clasificar» en gris")}',
-                        unsafe_allow_html=True)
+            titulo_ayuda("¿Sobre qué se decide?",
+                         "Cada bloque es un **tema** del tesauro: mientras más grande, más acuerdos tiene. "
+                         "**Toque un tema** para ver solo sus acuerdos en toda la página. Con «Lista» los ve en orden.")
+            vista_t = st.segmented_control("Vista de temas", ["Mosaico", "Lista"], default="Mosaico",
+                                           key="vista_temas", label_visibility="collapsed") or "Mosaico"
+            if vista_t == "Mosaico":
+                fig_m, temas_m = mosaico_temas(A)
+                st.plotly_chart(fig_m, width="stretch", config={"displayModeBar": False, "staticPlot": True},
+                                key="g_mosaico")
+                actual = st.session_state.get("f_tema", "Todos")
+                st.session_state["pills_tema"] = actual if actual in temas_m else None
+                st.pills("Filtrar por tema", temas_m, key="pills_tema", label_visibility="collapsed",
+                         on_change=lambda: st.session_state.__setitem__(
+                             "f_tema", st.session_state.get("pills_tema") or "Todos"))
+            else:
+                L = lista_temas(A)
+                st.dataframe(L, hide_index=True, width="stretch", key="g_lista", height=min(36 * len(L) + 40, 430),
+                             on_select=lambda: _elegir_tema("g_lista", list(L.tema)), selection_mode="single-row",
+                             column_config={"n": st.column_config.NumberColumn("", width=36),
+                                            "tema": st.column_config.TextColumn("Tema", width="medium"),
+                                            "acuerdos": st.column_config.NumberColumn("Acuerdos", width="small"),
+                                            "porcentaje": st.column_config.ProgressColumn(
+                                                "Porcentaje", format="%.0f %%", min_value=0, max_value=100)})
+            st.caption("Toque un tema para ver solo sus acuerdos en toda la página.")
+    with c2:
+        with st.container(border=True):
+            titulo_ayuda("¿Dónde se decide?",
+                         "Cada zona es un **cantón**. Mientras más oscuro, más acuerdos tomó. Pase el dedo o el "
+                         "mouse sobre un cantón para ver su tema principal. Con «Tema más frecuente» cada cantón "
+                         "se pinta con el color de su tema principal.")
+            mapa(A, alto=460)
+    with st.container(border=True):
+        titulo_ayuda("Acuerdos por mes",
+                     "Cuántos acuerdos se tomaron cada mes. El número sobre cada barra es la cantidad. Con "
+                     "«Ver un tema» puede ver solo los acuerdos de un tema. Un mes vacío puede ser un mes sin "
+                     "actas cargadas.")
+        linea_tiempo(A, "explorar")
+    with st.expander("Ver la tabla de cantones y temas", icon=":material/grid_on:"):
+        H = df if prov == "Todas" else df[df.provincia == prov]
+        H = H if anio == "Todos" else H[H.anio == anio]
+        st.caption("Cada celda indica cuántos acuerdos tomó un cantón sobre un tema.")
+        piv = pd.crosstab(H.canton, H.tema)
+        temas_o = [t for t in piv.sum().sort_values(ascending=False).index if t != tz.SIN_CLASIFICAR]
+        if tz.SIN_CLASIFICAR in piv.columns:
+            temas_o.append(tz.SIN_CLASIFICAR)  # «Sin clasificar» al final, en gris
+        piv = piv.loc[piv.sum(axis=1).sort_values(ascending=False).index, temas_o]
+        validos_p = piv.drop(columns=[tz.SIN_CLASIFICAR], errors="ignore")
+        rangos = rangos_escala(int(validos_p.values.max()) if validos_p.size else 1)
+        cab = "".join(f'<th class="{"sc" if t == tz.SIN_CLASIFICAR else ""}"><span>{esc(t)}</span></th>' for t in temas_o)
+        filas = ""
+        for c, fila in piv.iterrows():
+            celdas = ""
+            for t in temas_o:
+                v = int(fila[t])
+                tip = f'{esc(c)} · {esc(t)}: {v} acuerdo{"s" if v != 1 else ""}'
+                if t == tz.SIN_CLASIFICAR:
+                    celdas += f'<td class="sc" title="{tip}">{v or ""}</td>'
+                elif v:
+                    bg, fg = tono(v, rangos)
+                    celdas += f'<td style="background:{bg};color:{fg}" title="{tip}">{v}</td>'
+                else:
+                    celdas += f'<td class="cero" title="{tip}">·</td>'
+            filas += f'<tr><th class="fila">{esc(c)}</th>{celdas}</tr>'
+        st.markdown(f'<div class="tabla-ct"><table><tr><th></th>{cab}</tr>{filas}</table></div>'
+                    f'{leyenda_escala(rangos).replace("Sin actas cargadas", "Sin acuerdos de ese tema · «Sin clasificar» en gris")}',
+                    unsafe_allow_html=True)
 
 
 def comparacion_pais(P, resto):
@@ -2396,6 +2399,39 @@ def seccion_actas():
             st.rerun()
 
 
+def aplicar_tesauro(viejo: list, nuevo: list, palabras_nuevas_a_todos: bool = True):
+    """Actualiza los acuerdos guardados cuando cambia el tesauro, sin usar IA. Nunca toca las correcciones a mano.
+    Devuelve la lista de cambios [(id, titulo, antes, despues, motivo)]."""
+    if df_todos.empty or not nuevo:
+        return []
+    validos = {(t.tema, t.subtema) for t in nuevo} | {(t.tema, "") for t in nuevo}
+    nuevas = tz.frases_nuevas(viejo, nuevo) if palabras_nuevas_a_todos else {}
+    cambios = []
+    for r in df_todos.itertuples():
+        if getattr(r, "manual", 0):
+            continue
+        texto = f"{r.titulo} {r.texto}"
+        actual = (r.tema, r.subtema or "")
+        nuevo_t, motivo = None, ""
+        if r.tema == tz.SIN_CLASIFICAR:
+            t, sub, p = tz.clasificar_por_palabras(nuevo, texto)
+            if p:
+                nuevo_t, motivo = (t, sub), "Estaba sin clasificar"
+        elif actual not in validos:
+            t, sub = tz.validar(nuevo, r.tema, r.subtema or "")
+            if t == tz.SIN_CLASIFICAR:
+                t, sub, _ = tz.clasificar_por_palabras(nuevo, texto)
+            nuevo_t, motivo = (t, sub), "Su tema cambió o se eliminó del tesauro"
+        elif nuevas:
+            t, sub, p = tz.clasificar_por_palabras(nuevo, texto, solo_frases=nuevas)
+            if p and (t, sub) != actual:
+                nuevo_t, motivo = (t, sub), "Coincide con palabras clave nuevas"
+        if nuevo_t and nuevo_t != actual:
+            cambios.append((r.id, r.titulo, f"{actual[0]}{' > ' + actual[1] if actual[1] else ''}",
+                            f"{nuevo_t[0]}{' > ' + nuevo_t[1] if nuevo_t[1] else ''}", motivo, nuevo_t))
+    return cambios
+
+
 def seccion_tesauro():
     st.write("Una línea por subtema: `Tema > Subtema | sinónimo; sinónimo`. También puede pegar tres columnas "
              "de Excel (tema, subtema, sinónimos). Lo que no encaje queda como **Sin clasificar**: "
@@ -2403,11 +2439,35 @@ def seccion_tesauro():
     c1, c2 = st.columns(2, gap="large")
     with c1:
         texto = st.text_area("Tesauro", texto_tesauro(), height=440, label_visibility="collapsed")
-        if st.button("Guardar tesauro", type="primary", icon=":material/save:"):
+        a_todos = st.checkbox("Aplicar las palabras clave nuevas también a acuerdos que ya tienen tema", value=True,
+                              help="Si agrega, por ejemplo, «recolección de desechos» a Residuos sólidos, los acuerdos "
+                                   "que mencionan esas palabras pasan a ese subtema. Los que usted corrigió a mano "
+                                   "nunca se tocan.")
+        if st.button("Guardar tesauro y actualizar acuerdos", type="primary", icon=":material/save:"):
+            nuevo = tz.parsear(texto)
+            cambios = aplicar_tesauro(terminos, nuevo, a_todos)
             almacen.guardar_config("tesauro", texto)
-            almacen.registrar(quien(), "Guardó el tesauro", f"{len(tz.parsear(texto))} subtemas")
-            st.success("Guardado.")
+            if cambios:
+                almacen.reclasificar([(i, t[0], t[1]) for i, _, _, _, _, t in cambios])
+            almacen.registrar(quien(), "Guardó el tesauro",
+                              f"{len(nuevo)} subtemas · {len(cambios)} acuerdos actualizados")
+            st.session_state["tesauro_cambios"] = [c[:5] for c in cambios]
+            st.session_state["tesauro_aviso"] = len(cambios)
             st.rerun()
+        if "tesauro_cambios" in st.session_state:
+            cambios = st.session_state["tesauro_cambios"]
+            if cambios:
+                st.success(f"Tesauro guardado. Se actualizaron **{len(cambios)} acuerdos** automáticamente.",
+                           icon=":material/task_alt:")
+                with st.expander("Ver qué acuerdos cambiaron"):
+                    st.dataframe(pd.DataFrame([c[1:] for c in cambios],
+                                              columns=["Acuerdo", "Antes", "Ahora", "Motivo"]),
+                                 hide_index=True, width="stretch")
+            else:
+                st.success("Tesauro guardado. Ningún acuerdo necesitó cambios.", icon=":material/task_alt:")
+        st.caption("Al guardar, la plataforma actualiza sola los acuerdos usando las palabras clave, sin gastar IA: "
+                   "clasifica los «Sin clasificar», reubica los de temas que cambió o eliminó y aplica las palabras "
+                   "nuevas. Para una revisión más fina con IA, use la pestaña «Reclasificar».")
     with c2:
         vista = tz.parsear(texto)
         grupos = {}
@@ -2421,9 +2481,9 @@ def seccion_tesauro():
 
 
 def seccion_reclasificar():
-    st.write("Cuando cambie el tesauro, los acuerdos ya guardados no cambian solos. Aquí la IA los vuelve a "
-             "clasificar con el tesauro **guardado**, usando el título y el texto que ya están en la base de "
-             "datos (no vuelve a leer los PDF).")
+    st.write("Al guardar el tesauro, los acuerdos se actualizan solos con las palabras clave. Aquí puede, además, "
+             "pedirle a la **IA** una revisión más fina con el tesauro guardado, usando el título y el texto que ya "
+             "están en la base de datos (no vuelve a leer los PDF). Esto sí gasta consultas de la IA.")
     if df_todos.empty:
         st.info("Todavía no hay acuerdos guardados.")
         return
@@ -3382,6 +3442,10 @@ def seccion_calendario():
 
 def pagina_admin():
     barra_superior()
+    if "tesauro_aviso" in st.session_state:
+        n_c = st.session_state.pop("tesauro_aviso")
+        st.toast(f"Tesauro guardado · {n_c} acuerdos actualizados. Detalle en la pestaña Tesauro." if n_c else
+                 "Tesauro guardado · ningún acuerdo necesitó cambios.", icon=":material/task_alt:")
     cabecera("Equipo", "Administración", "Cargue actas, revíselas antes de publicarlas y cuide la calidad.")
     secciones = [("Cargar actas", seccion_cargar), ("Actas cargadas", seccion_actas)]
     if puede("usuarios"):
