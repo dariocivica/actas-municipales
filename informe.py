@@ -79,7 +79,7 @@ def _fecha_larga(f: str) -> str:
 
 
 def generar(canton: str, provincia: str, P: pd.DataFrame, resto: pd.DataFrame, periodo: str,
-            colores_tema: dict, analisis: str | None = None) -> bytes:
+            colores_tema: dict, analisis: str | None = None, incluir_acuerdos: bool = False) -> bytes:
     buf = io.BytesIO()
     W, H = letter
     margen = 1.8 * cm
@@ -223,24 +223,29 @@ def generar(canton: str, provincia: str, P: pd.DataFrame, resto: pd.DataFrame, p
             else:
                 h.append(Paragraph(_md(l), E["p"]))
 
-    # Lista de acuerdos
-    h.append(Paragraph(f"Acuerdos ({len(P)})", E["h2"]))
-    lista = P.sort_values(["fecha", "numero"], ascending=[False, True]).head(300)
-    for r in lista.itertuples():
-        color = colores_tema.get(r.tema, "#B9C3CB")
-        tema_txt = r.tema + (f" › {r.subtema}" if r.subtema else "")
-        meta = " · ".join(x for x in [_fecha_larga(r.fecha), r.sesion, f"Acuerdo {r.numero}" if r.numero else "",
-                                      r.votacion, "en firme" if r.firme else ""] if x)
-        texto = (r.texto or "")[:700] + ("…" if len(r.texto or "") > 700 else "")
-        bloque = [Paragraph(escape(r.titulo), E["titulo_ac"]),
-                  Paragraph(f"<font name='ZapfDingbats' color='{color}'>n</font>  {escape(tema_txt)}  ·  {escape(meta)}", E["pequeno"])]
-        if texto and texto.strip() != r.titulo.strip():
-            bloque.append(Paragraph(escape(texto), E["p"]))
-        bloque.append(Spacer(1, 7))
-        h.append(KeepTogether(bloque))
-    if len(P) > 300:
-        h.append(Paragraph(f"Se muestran los 300 acuerdos más recientes de {len(P)}.", E["pequeno"]))
+    # Lista de acuerdos (solo si la persona la pide)
+    if incluir_acuerdos:
+        h.append(Paragraph(f"Acuerdos ({len(P)})", E["h2"]))
+        lista = P.sort_values(["fecha", "numero"], ascending=[False, True]).head(300)
+        for r in lista.itertuples():
+            color = colores_tema.get(r.tema, "#B9C3CB")
+            tema_txt = r.tema + (f" › {r.subtema}" if r.subtema else "")
+            meta = " · ".join(x for x in [_fecha_larga(r.fecha), r.sesion, f"Acuerdo {r.numero}" if r.numero else "",
+                                          r.votacion, "en firme" if r.firme else ""] if x)
+            texto = (r.texto or "")[:700] + ("…" if len(r.texto or "") > 700 else "")
+            bloque = [Paragraph(escape(r.titulo), E["titulo_ac"]),
+                      Paragraph(f"<font name='ZapfDingbats' color='{color}'>n</font>  {escape(tema_txt)}  ·  {escape(meta)}", E["pequeno"])]
+            if texto and texto.strip() != r.titulo.strip():
+                bloque.append(Paragraph(escape(texto), E["p"]))
+            bloque.append(Spacer(1, 7))
+            h.append(KeepTogether(bloque))
+        if len(P) > 300:
+            h.append(Paragraph(f"Se muestran los 300 acuerdos más recientes de {len(P)}.", E["pequeno"]))
 
+    else:
+        h.append(Spacer(1, 6))
+        h.append(Paragraph(f"Este informe resume {len(P)} acuerdos. La lista completa, con el texto de cada acuerdo, "
+                           "se puede consultar y descargar en la plataforma.", E["pequeno"]))
     h.append(Spacer(1, 10))
     h.append(Paragraph("Nota metodológica", E["h3"]))
     h.append(Paragraph("Los acuerdos se identificaron y clasificaron automáticamente con inteligencia artificial a "

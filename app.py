@@ -56,11 +56,12 @@ pio.templates["civica"] = go.layout.Template(layout=dict(
     hoverlabel=dict(font_family="Figtree, sans-serif", bgcolor="white", bordercolor=LINEA),
     legend=dict(title_text="", orientation="h", y=-0.15),
     margin=dict(l=0, r=0, t=10, b=0),
+    dragmode=False,
 ))
 pio.templates.default = "plotly_white+civica"
 
 st.set_page_config(page_title="Acuerdos municipales · Cívica", page_icon=str(ASSETS / "civica_marca.png"),
-                   layout="wide", initial_sidebar_state="expanded")
+                   layout="wide", initial_sidebar_state="auto")
 try:
     st.logo(str(ASSETS / "civica_logo.png"), icon_image=str(ASSETS / "civica_marca.png"), size="large",
             link="https://civicacr.com")
@@ -116,6 +117,42 @@ section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
 .stButton button, .stDownloadButton button {{ border-radius: 999px; font-weight: 600; }}
 [data-testid="stVerticalBlockBorderWrapper"] {{ border-radius: 20px; }}
 .pie {{ color: {GRIS_TEXTO}; font-size: 13px; text-align: center; margin: 30px 0 10px; }}
+.solo-movil {{ display: none; }}
+[data-testid="stDataFrame"], [data-testid="stDataEditor"] {{ max-width: 100%; }}
+
+/* Tabletas */
+@media (max-width: 900px) {{
+  .hero {{ padding: 26px 26px 28px; }}
+  .hero svg {{ width: 46%; opacity: .55; }}
+}}
+/* Teléfonos */
+@media (max-width: 640px) {{
+  .block-container {{ padding: 0.8rem 0.9rem 2rem !important; }}
+  .hero {{ border-radius: 20px; padding: 22px 20px 24px; min-height: 0; margin-bottom: 12px; }}
+  .hero h1 {{ font-size: 28px; max-width: none; }}
+  .hero p {{ font-size: 15px; margin-bottom: 12px; }}
+  .hero .chip {{ font-size: 12px; padding: 4px 10px; }}
+  .hero svg {{ width: 55%; right: -20px; bottom: -10px; opacity: .25; }}
+  .solo-movil {{ display: block; background: {AIRE}; border-radius: 14px; padding: 10px 14px; font-size: 14px;
+                 margin: 0 0 12px; color: {AZUL}; }}
+  .kpis {{ grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }}
+  .kpi {{ padding: 12px 14px; border-radius: 16px; }}
+  .kpi .ico {{ width: 32px; height: 32px; font-size: 16px; margin-bottom: 6px; }}
+  .kpi b {{ font-size: 24px; }}
+  .kpi b.txt {{ font-size: 16px; }}
+  .kpi span {{ font-size: 13px; }}
+  .perfil {{ padding: 16px 18px; border-radius: 18px; }}
+  .perfil h2 {{ font-size: 26px; }}
+  .stTabs [data-baseweb="tab"] p {{ font-size: 14px; }}
+  .stTabs [role="tablist"], .stTabs [data-baseweb="tab-list"] {{ flex-wrap: wrap !important; overflow: visible !important;
+                                                                 row-gap: 2px; }}
+  .stTabs [data-baseweb="tab-highlight"] {{ display: none; }}
+  .stTabs [aria-selected="true"] {{ border-bottom: 3px solid {AZUL} !important; }}
+  .stTabs button[aria-label*="scroll"], .stTabs [data-testid="stTabsScrollButton"] {{ display: none !important; }}
+  h3 {{ font-size: 1.3rem !important; }}
+  h4 {{ font-size: 1.1rem !important; }}
+  [data-testid="stVerticalBlockBorderWrapper"] {{ border-radius: 16px; }}
+}}
 </style>
 """, unsafe_allow_html=True)
 
@@ -311,7 +348,9 @@ st.markdown(f"""<div class="hero">
 artificial y cada acuerdo se clasifica con el tesauro de Cívica.</p>
 <span class="chip">{n_total} acuerdos</span><span class="chip">{n_cant} cantones</span>
 <span class="chip">Vista: {esc(alcance_txt)}</span>
-{ARCOS}</div>""", unsafe_allow_html=True)
+{ARCOS}</div>
+<div class="solo-movil">☰ Para filtrar por cantón, tema o año, o para ingresar como equipo, toque la flecha
+<b>»</b> arriba a la izquierda.</div>""", unsafe_allow_html=True)
 
 
 # ------------------------------------------------------------------ Gráficos reutilizables
@@ -366,7 +405,7 @@ def dona_temas(D):
                  color_discrete_map={x: color_tema(x) for x in t.tema})
     fig.update_traces(textinfo="percent", textposition="inside", sort=True,
                       marker=dict(line=dict(color="white", width=2)))
-    fig.update_layout(height=340, showlegend=True, legend=dict(orientation="v", y=0.5, x=1.02))
+    fig.update_layout(height=380, showlegend=True, legend=dict(orientation="h", y=-0.05, x=0, yanchor="top"))
     return fig
 
 
@@ -430,12 +469,15 @@ def mapa(D):
     if modo == "Cantidad de acuerdos":
         fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", showlegend=False, hoverinfo="skip",
                                  marker=dict(colorscale=escala, cmin=1, cmax=vmax, color=[1], showscale=True,
-                                             colorbar=dict(title="Acuerdos", thickness=12, len=0.55, x=1.0))))
+                                             colorbar=dict(title=dict(text="Acuerdos", side="top"), thickness=10,
+                                                           len=0.6, orientation="h", x=0.5, xanchor="center",
+                                                           y=-0.02, yanchor="top"))))
     fig.update_xaxes(visible=False)
     fig.update_yaxes(visible=False, scaleanchor="x", scaleratio=1.015)
-    fig.update_layout(height=600, margin=dict(l=0, r=0, t=0, b=0), hovermode="closest",
-                      legend=dict(orientation="v", x=1.0, y=0.95, title_text="Tema más frecuente"))
-    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False, "scrollZoom": False}, key="grafico_1")
+    fig.update_layout(height=560, margin=dict(l=0, r=0, t=0, b=60), hovermode="closest",
+                      legend=dict(orientation="h", x=0, y=-0.02, yanchor="top", title_text=""))
+    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False, "scrollZoom": False,
+                                                  "responsive": True}, key="grafico_1")
     con = int(sum(1 for c in con_mapa if conteo.get(c, 0) > 0))
     st.caption(f"{con} de {len(con_mapa)} cantones con acuerdos en esta vista. "
                "Límites cantonales: Who's On First / Mesoshapes (CC BY 4.0).")
@@ -548,7 +590,9 @@ with tabs[1]:
             fig = px.imshow(piv, text_auto=True, aspect="auto", color_continuous_scale=ESCALA,
                             labels=dict(x="Tema", y="Cantón", color="Acuerdos"))
             fig.update_layout(height=max(320, 34 * len(piv) + 170), coloraxis_showscale=False)
-            fig.update_xaxes(side="top", tickangle=-30)
+            fig.update_xaxes(side="top", tickangle=-40, tickfont=dict(size=12))
+            fig.update_yaxes(tickfont=dict(size=12))
+            fig.update_traces(textfont=dict(size=12))
             st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key="grafico_4")
 
 # ---------- Perfil del cantón
@@ -650,7 +694,8 @@ with tabs[3]:
                          color_discrete_sequence=[AZUL, VERDE, AMARILLO, NARANJA],
                          text=tabla[y].map(lambda v: f"{v:.0f}%" if y == "%" else f"{v:.0f}"))
             fig.update_traces(marker_cornerradius=5, textposition="outside", cliponaxis=False)
-            fig.update_layout(height=460, xaxis_title=None, yaxis_title="% de los acuerdos del cantón" if y == "%" else "Acuerdos",
+            fig.update_xaxes(tickangle=-30)
+            fig.update_layout(height=480, xaxis_title=None, yaxis_title="% de los acuerdos del cantón" if y == "%" else "Acuerdos",
                               legend=dict(orientation="h", y=1.08, x=0, title_text=""))
             with st.container(border=True):
                 st.markdown("#### Temas por cantón")
