@@ -136,6 +136,8 @@ section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
 .guia-puntos .punto {{ width: 10px; height: 10px; border-radius: 999px; background: #D5DCE1; }}
 .guia-puntos .punto.activo {{ width: 32px; background: {AZUL}; }}
 [data-testid="stPopoverButton"] {{ min-height: 0; }}
+.frase-mes {{ font-size: 17px; line-height: 1.55; color: #3D5A6E; margin: 4px 0 6px; }}
+.frase-mes b {{ color: {AZUL}; }}
 .solo-movil {{ display: none; }}
 [data-testid="stDataFrame"], [data-testid="stDataEditor"] {{ max-width: 100%; }}
 
@@ -481,35 +483,68 @@ def barras_temas(D, alto_min=300):
 MESES_ES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "set", "oct", "nov", "dic"]
 
 
+MESES_LARGOS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "setiembre",
+                "octubre", "noviembre", "diciembre"]
+
+
 def linea_tiempo(D, clave):
-    """Acuerdos por mes: un mes por barra, con todos los meses del período (también los que no tienen acuerdos)."""
+    """Acuerdos por mes: una frase que lo explica y barras de un solo color, con la opción de ver un tema."""
     m = D[D.fecha.str.match(r"^\d{4}-\d{2}", na=False)].assign(mes=lambda d: d.fecha.str[:7])
     if m.empty:
-        st.caption("No hay fechas para mostrar.")
+        st.caption("Estos acuerdos no tienen fecha, así que no se pueden ordenar por mes.")
+        return
+    corto = lambda x: f"{MESES_ES[int(x[5:7]) - 1]} {x[:4]}"
+    largo = lambda x: f"{MESES_LARGOS[int(x[5:7]) - 1]} {x[:4]}"
+    def unir(nombres):
+        return nombres[0] if len(nombres) == 1 else ", ".join(nombres[:-1]) + " y " + nombres[-1]
+
+    # Con uno o dos meses de datos no tiene sentido un gráfico de tiempo: se explica en una frase
+    if m.mes.nunique() <= 2:
+        conteo = m.groupby("mes").size()
+        detalle = unir([f"{largo(k)} ({v} acuerdo{'s' if v != 1 else ''})" for k, v in conteo.items()])
+        st.markdown(f'<div class="frase-mes">Por ahora hay actas de <b>{esc(detalle)}</b>. Cuando haya más meses, '
+                    f'aquí verá cómo cambian los acuerdos en el tiempo.</div>', unsafe_allow_html=True)
+        return
+    temas_m = [t for t in m.tema.value_counts().index if t != tz.SIN_CLASIFICAR]
+    tema_sel = "Todos los temas"
+    if len(temas_m) > 1:
+        col_sel, _ = st.columns([1, 2])
+        tema_sel = col_sel.selectbox("Ver un tema", ["Todos los temas"] + temas_m, key=f"tema_mes_{clave}",
+                                     help="Escoja un tema para ver solo sus acuerdos en cada mes.")
+    M = m if tema_sel == "Todos los temas" else m[m.tema == tema_sel]
+    if M.empty:
+        st.info(f"No hay acuerdos de {tema_sel} con fecha en esta vista.")
         return
     meses = pd.period_range(m.mes.min(), m.mes.max(), freq="M").strftime("%Y-%m").tolist()
-    etiqueta = {x: f"{MESES_ES[int(x[5:7]) - 1]} {x[:4]}" for x in meses}
-    modo = st.segmented_control("Ver", ["Total", "Por tema"], default="Total", key=f"modo_{clave}",
-                                label_visibility="collapsed") or "Total"
-    if modo == "Total":
-        t = m.groupby("mes").size().reindex(meses, fill_value=0).reset_index(name="acuerdos")
-        t["Mes"] = t.mes.map(etiqueta)
-        fig = px.bar(t, x="Mes", y="acuerdos", text=t.acuerdos.map(lambda v: str(v) if v else ""),
-                     color_discrete_sequence=[VERDE])
-        fig.update_traces(textposition="outside", cliponaxis=False, marker_cornerradius=5,
-                          hovertemplate="%{x}: %{y} acuerdos<extra></extra>")
+    t = M.groupby("mes").size().reindex(meses, fill_value=0).reset_index()
+    t.columns = ["mes", "acuerdos"]
+    maximo = int(t.acuerdos.max())
+    picos = t[t.acuerdos == maximo].mes.tolist()
+    inicio = "" if tema_sel == "Todos los temas" else f"En <b>{esc(tema_sel)}</b>, "
+    if len(picos) == 1:
+        frase = f"{inicio}{'e' if inicio else 'E'}l mes con más acuerdos fue <b>{largo(picos[0])}</b>, con <b>{maximo}</b>."
     else:
-        t = m.groupby(["mes", "tema"]).size().reset_index(name="acuerdos")
-        t["Mes"] = t.mes.map(etiqueta)
-        fig = px.bar(t, x="Mes", y="acuerdos", color="tema",
-                     color_discrete_map={x: color_tema(x) for x in t.tema.unique()},
-                     category_orders={"Mes": [etiqueta[x] for x in meses]})
-        fig.update_traces(hovertemplate="%{x} · %{fullData.name}: %{y}<extra></extra>")
-        fig.update_layout(legend=dict(orientation="h", y=-0.22, x=0))
-    fig.update_xaxes(type="category", categoryorder="array", categoryarray=[etiqueta[x] for x in meses],
-                     title=None, tickangle=0 if len(meses) <= 12 else -45)
-    fig.update_yaxes(title=None, rangemode="tozero")
-    fig.update_layout(height=360, bargap=0.35 if len(meses) > 3 else 0.6)
+        frase = (f"{inicio}{'l' if inicio else 'L'}os meses con más acuerdos fueron <b>{unir([largo(x) for x in picos])}</b>, "
+                 f"con <b>{maximo}</b> cada uno.")
+    if tema_sel == "Todos los temas" and len(picos) == 1:
+        del_pico = M[(M.mes == picos[0]) & (M.tema != tz.SIN_CLASIFICAR)]
+        if len(del_pico):
+            frase += f" El tema más frecuente ese mes fue <b>{esc(del_pico.tema.value_counts().index[0])}</b>."
+    vacios = int((t.acuerdos == 0).sum())
+    if vacios:
+        frase += (f" {vacios} mes{'es' if vacios != 1 else ''} del período no tiene{'n' if vacios != 1 else ''} "
+                  f"acuerdos{' de este tema' if inicio else ''} cargados.")
+    st.markdown(f'<div class="frase-mes">{frase}</div>', unsafe_allow_html=True)
+    t["Mes"] = t.mes.map(corto)
+    fig = px.bar(t, x="Mes", y="acuerdos", text=t.acuerdos.map(lambda v: str(v) if v else ""),
+                 color_discrete_sequence=[VERDE])
+    fig.update_traces(textposition="outside", cliponaxis=False, marker_cornerradius=5,
+                      textfont=dict(size=15, color=AZUL, family="Figtree, sans-serif"),
+                      hovertemplate="%{x}: %{y} acuerdos<extra></extra>")
+    fig.update_xaxes(type="category", title=None, tickangle=0 if len(meses) <= 12 else -45,
+                     tickfont=dict(size=14))
+    fig.update_yaxes(title=None, rangemode="tozero", showticklabels=False, showgrid=False)
+    fig.update_layout(height=320, bargap=0.35 if len(meses) > 3 else 0.6)
     st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key=f"grafico_{clave}")
 
 
@@ -749,8 +784,9 @@ def pagina_explorar():
             mapa(A, alto=460)
     with st.container(border=True):
         titulo_ayuda("Acuerdos por mes",
-                     "Cuántos acuerdos se tomaron cada mes. Con «Por tema» la barra se divide en colores, uno por "
-                     "tema. Los meses vacíos pueden ser meses sin actas cargadas.")
+                     "Cuántos acuerdos se tomaron cada mes. El número sobre cada barra es la cantidad. Con "
+                     "«Ver un tema» puede ver solo los acuerdos de un tema. Un mes vacío puede ser un mes sin "
+                     "actas cargadas.")
         linea_tiempo(A, "explorar")
     with st.expander("Ver la tabla de cantones y temas", icon=":material/grid_on:"):
         H = df if prov == "Todas" else df[df.provincia == prov]
@@ -837,8 +873,8 @@ def pagina_canton():
             st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key="g_comp")
     with st.container(border=True):
         titulo_ayuda("Acuerdos por mes",
-                     "Cuántos acuerdos tomó el concejo de este cantón cada mes. Con «Por tema» se ve cómo se "
-                     "reparten.")
+                     "Cuántos acuerdos tomó el concejo de este cantón cada mes. Con «Ver un tema» puede ver solo "
+                     "los acuerdos de un tema.")
         linea_tiempo(P, "canton")
     with st.container(border=True):
         titulo_ayuda("Acuerdos recientes",
