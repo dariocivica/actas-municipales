@@ -2383,6 +2383,128 @@ def seccion_asistencia_admin():
             st.info("No hubo cambios.")
 
 
+def _leer_checks() -> dict:
+    try:
+        return json.loads(almacen.leer_config("control_checks") or "{}")
+    except (ValueError, TypeError):
+        return {}
+
+
+def seccion_lista_control():
+    st.write("Lista interna para confirmar que se subieron **todas** las actas. Aparecen las actas cargadas y también "
+             "las sesiones que faltan según la numeración. Marque **✓** cuando haya confirmado cada una: queda "
+             "registrado quién y cuándo.")
+    if actas_todas.empty:
+        st.info("Todavía no hay actas cargadas.")
+        return
+    prep = control.preparar(actas_todas)
+    anios = sorted({a for a in prep.anio_s if a}, reverse=True)
+    if not anios:
+        st.info("Las actas no tienen fecha ni número de sesión legible.")
+        return
+    checks = _leer_checks()
+    f1, f2, f3 = st.columns([1, 1.6, 1.4], vertical_alignment="bottom")
+    anio = f1.selectbox("Año", anios, key="lc_anio")
+    cantones_a = sorted(prep[prep.anio_s == anio].canton.unique(), key=norm)
+    cant = f2.selectbox("Cantón", ["Todos"] + cantones_a, key="lc_canton")
+    solo_pend = f3.toggle("Solo las que faltan por marcar", value=False, key="lc_pend")
+
+    # Filas: actas cargadas + sesiones que faltan + las marcadas «no existe»
+    filas = []
+    Y = prep[prep.anio_s == anio]
+    for r in Y.itertuples():
+        estado = "Subida" if ESTADO_ACTA.get(r.id) != "borrador" else "Subida · en revisión"
+        filas.append(dict(clave=f"acta|{r.id}", canton=r.canton, tipo=r.tipo or "—", num=r.num,
+                          sesion=r.sesion or "(sin número)", fecha=r.fecha, estado=estado))
+    for rc in control.revisar(actas_todas, anio, IGNORADOS):
+        for f in rc["faltan_num"]:
+            filas.append(dict(clave=f["clave"], canton=rc["canton"], tipo=f["tipo"], num=f["num"],
+                              sesion=f"{f['tipo']} {f['num']}-{anio}", fecha="", estado="Falta"))
+        for tipo, est in rc["series"].items():
+            for n_, e_ in est.items():
+                if e_ == "ignorada":
+                    filas.append(dict(clave=control.clave_numero(rc["canton"], tipo, anio, n_), canton=rc["canton"],
+                                      tipo=tipo, num=n_, sesion=f"{tipo} {n_}-{anio}", fecha="",
+                                      estado="No existe"))
+    T = pd.DataFrame(filas)
+    T["orden_t"] = T.tipo.map({"Ordinaria": 0, "Extraordinaria": 1}).fillna(2)
+    T = T.sort_values(["canton", "orden_t", "num", "fecha"], key=lambda c: c.map(norm) if c.name == "canton" else c,
+                      na_position="last")
+    T["check"] = T.clave.map(lambda k: bool(checks.get(k, {}).get("ok")))
+    T["nota"] = T.clave.map(lambda k: checks.get(k, {}).get("nota", ""))
+    T["quien"] = T.clave.map(lambda k: checks.get(k, {}).get("por", ""))
+    T["cuando"] = T.clave.map(lambda k: _time_mod.strftime("%d/%m/%Y", _time_mod.localtime(checks[k]["en"]))
+                              if checks.get(k, {}).get("ok") and checks[k].get("en") else "")
+
+    # Avance por cantón
+    base = T if cant == "Todos" else T[T.canton == cant]
+    total, hechos = len(base), int(base.check.sum())
+    faltan_subir = int((base.estado == "Falta").sum())
+    st.progress(hechos / total if total else 0.0,
+                text=f"**{hechos} de {total}** confirmadas · {faltan_subir} por subir")
+    if cant == "Todos" and len(T):
+        av = T.groupby("canton").agg(total=("clave", "size"), confirmadas=("check", "sum"),
+                                     faltan=("estado", lambda e: int((e == "Falta").sum()))).reset_index()
+        av["avance"] = av.confirmadas / av.total
+        with st.expander("Avance por cantón", icon=":material/insights:", expanded=False):
+            st.dataframe(av, hide_index=True, width="stretch", column_config={
+                "canton": "Cantón", "total": "Sesiones", "confirmadas": "Confirmadas", "faltan": "Por subir",
+                "avance": st.column_config.ProgressColumn("Avance", format="percent", min_value=0, max_value=1)})
+
+    V = base[~base.check] if solo_pend else base
+    if V.empty:
+        st.success("No hay sesiones pendientes de marcar con estos filtros.", icon=":material/task_alt:")
+        return
+    vista = V[["clave", "check", "canton", "sesion", "fecha", "estado", "nota", "quien", "cuando"]].reset_index(drop=True)
+    vista["fecha"] = vista.fecha.map(lambda f: fecha_palabras(f) if f else "")
+    editada = st.data_editor(
+        vista, hide_index=True, width="stretch", key=f"lc_ed_{anio}_{cant}_{solo_pend}",
+        disabled=["canton", "sesion", "fecha", "estado", "quien", "cuando"],
+        column_order=["check", "canton", "sesion", "fecha", "estado", "nota", "quien", "cuando"],
+        column_config={
+            "check": st.column_config.CheckboxColumn("✓", help="Confirmada", width="small"),
+            "canton": "Cantón", "sesion": "Sesión", "fecha": "Fecha",
+            "estado": st.column_config.TextColumn("Estado", help="«Falta»: según la numeración, esta sesión no se "
+                                                  "ha subido. «No existe»: se marcó en Control de actas."),
+            "nota": st.column_config.TextColumn("Nota", help="Ej.: se solicitó a la municipalidad el 5/1",
+                                                width="medium"),
+            "quien": "Marcó", "cuando": "Fecha de marca"})
+    c1, c2 = st.columns([1, 1])
+    if c1.button("Guardar cambios", type="primary", icon=":material/save:", key="lc_guardar", width="stretch"):
+        nuevos = dict(checks)
+        cambios = 0
+        for (_, a), (_, e) in zip(vista.iterrows(), editada.iterrows()):
+            k = a["clave"]
+            nota_e = e["nota"].strip() if isinstance(e["nota"], str) else ""
+            ok_e = bool(e["check"])
+            if ok_e == bool(a["check"]) and nota_e == (a["nota"] or ""):
+                continue
+            cambios += 1
+            previo = nuevos.get(k, {})
+            if ok_e and not previo.get("ok"):
+                previo = {"ok": True, "por": quien(), "en": _time_mod.time()}
+            elif not ok_e:
+                previo = {"ok": False}
+            previo["nota"] = nota_e
+            if not previo.get("ok") and not nota_e:
+                nuevos.pop(k, None)
+            else:
+                nuevos[k] = previo
+        if cambios:
+            almacen.guardar_config("control_checks", json.dumps(nuevos, ensure_ascii=False))
+            almacen.registrar(quien(), "Actualizó la lista de control", f"{cambios} cambios · {anio}")
+            st.success(f"Guardado: {cambios} cambio(s).")
+            st.rerun()
+        else:
+            st.info("No hubo cambios.")
+    exp = base[["canton", "sesion", "fecha", "estado", "check", "nota", "quien", "cuando"]].rename(columns={
+        "canton": "Cantón", "sesion": "Sesión", "fecha": "Fecha", "estado": "Estado", "check": "Confirmada",
+        "nota": "Nota", "quien": "Marcó", "cuando": "Fecha de marca"})
+    c2.download_button("Descargar lista (CSV)", exp.to_csv(index=False).encode("utf-8-sig"),
+                       f"lista_control_actas_{anio}.csv", "text/csv", icon=":material/download:", width="stretch",
+                       key="lc_csv")
+
+
 def pagina_admin():
     barra_superior()
     cabecera("Equipo", "Administración", "Cargue actas, revíselas antes de publicarlas y cuide la calidad.")
@@ -2391,6 +2513,7 @@ def pagina_admin():
         secciones.append((f"Revisión ({len(PENDIENTES)})" if len(PENDIENTES) else "Revisión", seccion_revision))
         secciones.append(("Asistencia", seccion_asistencia_admin))
     secciones.insert(2, ("Control de actas", seccion_control))
+    secciones.insert(3, ("Lista de control", seccion_lista_control))
     secciones += [("Acuerdos publicados", seccion_acuerdos_publicados), ("Calidad", seccion_calidad),
                   ("Visitas", seccion_visitas), ("Tesauro", seccion_tesauro), ("Reclasificar", seccion_reclasificar)]
     if puede("usuarios"):
