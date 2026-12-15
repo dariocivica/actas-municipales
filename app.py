@@ -158,6 +158,13 @@ section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
 .st-key-pie_equipo {{ justify-content: center; margin-top: -6px; }}
 .st-key-nav_movil {{ display: none !important; }}
 .st-key-galleta {{ display: none; }}
+.cal-leyenda {{ display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: {GRIS_TEXTO}; margin: 2px 0 8px; }}
+.cal-leyenda i, .cal-cab i {{ display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 5px;
+                             font-style: normal; font-weight: 800; font-size: 12px; margin-right: 6px; }}
+.cal-cab {{ display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }}
+.cal-cab i {{ width: 34px; height: 34px; font-size: 16px; border-radius: 8px; }}
+.cal-cab b {{ color: {AZUL}; font-size: 17px; }}
+.cal-cab span {{ color: {GRIS_TEXTO}; font-size: 13px; }}
 .paso-card {{ background: {AIRE}; border-radius: 18px; padding: 16px 18px; height: 100%; }}
 .paso-card b {{ display: block; color: {AZUL}; font-size: 16px; margin: 6px 0 4px; }}
 .paso-card span {{ color: #3D5A6E; font-size: 14px; line-height: 1.5; }}
@@ -2505,6 +2512,170 @@ def seccion_lista_control():
                        key="lc_csv")
 
 
+ESTADOS_CAL = {  # símbolo, color de fondo, color de letra, nombre
+    "subida": ("✓", "#4A9C93", "#FFFFFF", "Subida"),
+    "revision": ("◐", "#9CC9C3", "#0B3954", "Subida, en revisión"),
+    "solicitada": ("✉", "#F3B14C", "#0B3954", "Solicitada"),
+    "falta": ("!", "#EB6E38", "#FFFFFF", "Falta"),
+    "no_existe": ("—", "#E4E8EB", "#5A7184", "No hubo sesión"),
+    "sin_datos": ("", "#FFFFFF", "#5A7184", "Sin datos todavía"),
+}
+
+
+def _leer_solicitadas() -> dict:
+    try:
+        return json.loads(almacen.leer_config("control_solicitadas") or "{}")
+    except (ValueError, TypeError):
+        return {}
+
+
+def _guardar_solicitada(clave: str, nota: str | None):
+    sol = _leer_solicitadas()
+    if nota is None:
+        sol.pop(clave, None)
+    else:
+        sol[clave] = {"nota": nota, "por": quien(), "en": _time_mod.time()}
+    almacen.guardar_config("control_solicitadas", json.dumps(sol, ensure_ascii=False))
+
+
+def seccion_calendario():
+    st.write("Cada fila es un cantón y cada columna un número de sesión. Se actualiza solo: cuando se sube un acta, "
+             "su cuadro se pone verde. **Toque un cuadro** para ver el detalle o marcarlo como solicitado o sin sesión.")
+    if actas_todas.empty:
+        st.info("Todavía no hay actas cargadas.")
+        return
+    prep = control.preparar(actas_todas)
+    anios = sorted({a for a in prep.anio_s if a}, reverse=True) or [str(pd.Timestamp.today().year)]
+    f1, f2, f3, f4 = st.columns([0.8, 1.4, 1.2, 1.3], vertical_alignment="bottom")
+    anio = f1.selectbox("Año", anios, key="cal_anio")
+    tipo = f2.segmented_control("Sesiones", ["Ordinaria", "Extraordinaria"], default="Ordinaria", key="cal_tipo",
+                                format_func=lambda t: t + "s") or "Ordinaria"
+    provs = ["Todas"] + [p for p in PROVINCIAS]
+    prov = f3.selectbox("Provincia", provs, key="cal_prov")
+    todos = f4.toggle("Incluir cantones sin actas", value=False, key="cal_todos")
+
+    solicitadas = _leer_solicitadas()
+    Y = prep[(prep.anio_s == anio)]
+    T = Y[(Y.tipo == tipo) & Y.num.notna()]
+    cantones_y = sorted(Y.canton.unique(), key=norm)
+    filas_c = sorted(set(cantones_y) | (set(CANTONES) if todos else set()), key=norm)
+    if prov != "Todas":
+        filas_c = [c for c in filas_c if provincia_de(c) == prov]
+    if not filas_c:
+        st.info("No hay cantones con estos filtros.")
+        return
+    n_max = int(T.num.max()) if len(T) else 0
+    # columnas extra si hay marcas manuales más allá del último número subido
+    for k in list(solicitadas) + list(IGNORADOS):
+        partes = k.split("|")
+        if len(partes) == 4 and partes[1] == tipo and partes[2] == anio and partes[3].isdigit():
+            n_max = max(n_max, int(partes[3]))
+    n_max = max(n_max, 1)
+    columnas = [str(n) for n in range(1, n_max + 1)]
+
+    estados, filas_vista, resumen = {}, [], []
+    for c in filas_c:
+        Tc = T[T.canton == c]
+        nums = set(int(x) for x in Tc.num)
+        rango = set(control.rango_esperado(nums))
+        fila, sub, esp = {"Cantón": c}, 0, 0
+        for n in range(1, n_max + 1):
+            k = control.clave_numero(c, tipo, anio, n)
+            if n in nums:
+                ids = Tc[Tc.num == n].id
+                e = "subida" if any(ESTADO_ACTA.get(i) != "borrador" for i in ids) else "revision"
+            elif k in IGNORADOS:
+                e = "no_existe"
+            elif k in solicitadas:
+                e = "solicitada"
+            elif n in rango:
+                e = "falta"
+            else:
+                e = "sin_datos"
+            estados[(c, str(n))] = e
+            fila[str(n)] = ESTADOS_CAL[e][0]
+            if e in ("subida", "revision"):
+                sub += 1
+            if e in ("subida", "revision", "falta", "solicitada"):
+                esp += 1
+        sin_num = int(((Y.canton == c) & Y.num.isna()).sum())
+        fila["Avance"] = f"{sub} de {esp}" if esp else "—"
+        fila["Sin número"] = sin_num or ""
+        filas_vista.append(fila)
+        resumen.append((sub, esp))
+    V = pd.DataFrame(filas_vista)
+    tot_sub, tot_esp = sum(a for a, _ in resumen), sum(b for _, b in resumen)
+    faltan = sum(1 for e in estados.values() if e == "falta")
+    pedidas = sum(1 for e in estados.values() if e == "solicitada")
+    st.progress(tot_sub / tot_esp if tot_esp else 0.0,
+                text=f"**{tot_sub} de {tot_esp}** {tipo.lower()}s de {anio} subidas · **{faltan + pedidas}** por subir"
+                     + (f" ({pedidas} ya solicitadas)" if pedidas else ""))
+    leyenda = "".join(f'<span><i style="background:{bg};color:{fg}">{sim}</i>{nom}</span>'
+                      for sim, bg, fg, nom in ESTADOS_CAL.values() if nom != "Sin datos todavía")
+    st.markdown(f'<div class="cal-leyenda">{leyenda}</div>', unsafe_allow_html=True)
+
+    def pintar(col):
+        if col.name not in columnas:
+            return [""] * len(col)
+        return [f"background-color:{ESTADOS_CAL[estados[(c, col.name)]][1]};"
+                f"color:{ESTADOS_CAL[estados[(c, col.name)]][2]};text-align:center;font-weight:700"
+                for c in V["Cantón"]]
+    estilo = V.style.apply(pintar, axis=0)
+    cfg = {"Cantón": st.column_config.TextColumn("Cantón", pinned=True, width="medium"),
+           "Avance": st.column_config.TextColumn("Avance", pinned=True, width="small"),
+           "Sin número": st.column_config.TextColumn("Sin n.º", width="small",
+                                                     help="Actas de este año cuyo número de sesión no se pudo leer. "
+                                                          "Corríjalo en «Control de actas».")}
+    for n in columnas:
+        cfg[n] = st.column_config.TextColumn(n, width=34)
+    evento_sel = st.dataframe(estilo, hide_index=True, width="stretch", height=min(36 * len(V) + 40, 640),
+                              column_order=["Cantón", "Avance"] + columnas + ["Sin número"], column_config=cfg,
+                              on_select="rerun", selection_mode="single-cell", key=f"cal_{anio}_{tipo}_{prov}_{todos}")
+    celdas = evento_sel.selection.get("cells", []) if evento_sel else []
+    if not celdas:
+        st.caption("Toque un cuadro para ver su detalle o cambiarlo.")
+        return
+    fila_i, col = celdas[0]
+    if col not in columnas:
+        return
+    c = V.iloc[fila_i]["Cantón"]
+    n = int(col)
+    k = control.clave_numero(c, tipo, anio, n)
+    e = estados[(c, col)]
+    with st.container(border=True, key="cal_detalle"):
+        sim, bg, fg, nom = ESTADOS_CAL[e]
+        st.markdown(f'<div class="cal-cab"><i style="background:{bg};color:{fg}">{sim or "·"}</i>'
+                    f'<div><b>{esc(c)} · {tipo} {n}-{anio}</b><br><span>{nom}</span></div></div>',
+                    unsafe_allow_html=True)
+        if e in ("subida", "revision"):
+            for a in T[(T.canton == c) & (T.num == n)].itertuples():
+                st.markdown(f":material/description: **{esc(a.archivo)}** · {fecha_palabras(a.fecha) if a.fecha else 's. f.'}"
+                            f" · {'publicada' if ESTADO_ACTA.get(a.id) != 'borrador' else 'pendiente de revisión'}")
+            return
+        if e == "solicitada":
+            d = solicitadas.get(k, {})
+            st.caption(f"Marcada por {d.get('por', '—')} el "
+                       f"{_time_mod.strftime('%d/%m/%Y', _time_mod.localtime(d['en'])) if d.get('en') else '—'}"
+                       + (f" · {d['nota']}" if d.get("nota") else ""))
+        nota = st.text_input("Nota (opcional)", value=solicitadas.get(k, {}).get("nota", ""), key=f"cal_nota_{k}",
+                             placeholder="Ej.: se pidió por correo a la secretaría el 15/12")
+        b1, b2, b3 = st.columns(3)
+        if b1.button("Marcar como solicitada", icon=":material/mail:", key=f"cal_sol_{k}", width="stretch"):
+            _guardar_solicitada(k, nota.strip())
+            almacen.registrar(quien(), "Calendario: acta solicitada", f"{c} · {tipo} {n}-{anio}")
+            st.rerun()
+        if b2.button("No hubo sesión", icon=":material/event_busy:", key=f"cal_no_{k}", width="stretch"):
+            _ignorar(k)
+            _guardar_solicitada(k, None)
+            almacen.registrar(quien(), "Calendario: sin sesión", f"{c} · {tipo} {n}-{anio}")
+            st.rerun()
+        if e in ("solicitada", "no_existe") and b3.button("Quitar marca", icon=":material/undo:", key=f"cal_q_{k}",
+                                                          width="stretch"):
+            _guardar_solicitada(k, None)
+            almacen.guardar_config("control_ignorados", json.dumps(sorted(IGNORADOS - {k}), ensure_ascii=False))
+            st.rerun()
+
+
 def pagina_admin():
     barra_superior()
     cabecera("Equipo", "Administración", "Cargue actas, revíselas antes de publicarlas y cuide la calidad.")
@@ -2513,7 +2684,7 @@ def pagina_admin():
         secciones.append((f"Revisión ({len(PENDIENTES)})" if len(PENDIENTES) else "Revisión", seccion_revision))
         secciones.append(("Asistencia", seccion_asistencia_admin))
     secciones.insert(2, ("Control de actas", seccion_control))
-    secciones.insert(3, ("Lista de control", seccion_lista_control))
+    secciones.insert(2, ("Calendario de sesiones", seccion_calendario))
     secciones += [("Acuerdos publicados", seccion_acuerdos_publicados), ("Calidad", seccion_calidad),
                   ("Visitas", seccion_visitas), ("Tesauro", seccion_tesauro), ("Reclasificar", seccion_reclasificar)]
     if puede("usuarios"):
