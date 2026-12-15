@@ -7,6 +7,8 @@ Ejecutar:  streamlit run app.py
 """
 import html
 import io
+import base64
+from PIL import Image
 import re
 from urllib.parse import quote
 import json
@@ -210,8 +212,12 @@ section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
 .st-key-barra_superior {{ margin: -6px 0 6px; }}
 .st-key-barra_filtros {{ background: {AIRE}; border-radius: 20px; padding: 14px 18px 4px; margin: 0 0 18px; }}
 .filtros-titulo {{ font-weight: 800; font-size: 15px; margin-bottom: -6px; }}
-.st-key-invitacion, .st-key-llevelo {{ background: {AIRE}; border-radius: 20px; padding: 18px 22px; margin: 8px 0 18px; }}
-.st-key-invitacion h4 {{ margin-top: 0; }}
+.st-key-caja_compartir h4, .st-key-caja_informe h4 {{ margin: 0 0 2px; padding: 0; font-size: 19px; }}
+.comp-cab {{ display: flex; gap: 14px; align-items: center; margin-bottom: 4px; }}
+.comp-cab img {{ width: 52px; border-radius: 8px; box-shadow: 0 2px 10px rgba(11,57,84,.18); flex: none; }}
+.comp-cab h4 {{ margin: 0 0 2px; padding: 0; font-size: 19px; }}
+.comp-cab p {{ margin: 0; color: {GRIS_TEXTO}; font-size: 14px; line-height: 1.4; }}
+.ficha .nota {{ color: {GRIS_TEXTO}; font-size: 12px; margin: 2px 0 0; }}
 .guia-banda {{ height: 150px; border-radius: 20px; display: flex; align-items: center; justify-content: center;
               margin-bottom: 18px; position: relative; overflow: hidden; }}
 .guia-icono {{ width: 88px; height: 88px; border-radius: 26px; background: #fff; display: grid; place-items: center; }}
@@ -1042,8 +1048,17 @@ def imagen_historia(canton, provincia, n, sesiones, pct, temas_top, periodo, url
     return tarjeta.generar(canton, provincia, n, sesiones, pct, list(temas_top), periodo, url)
 
 
+@st.cache_data(show_spinner=False)
+def imagen_miniatura(png: bytes) -> bytes:
+    im = Image.open(io.BytesIO(png))
+    im.thumbnail((120, 214))
+    b = io.BytesIO()
+    im.save(b, "PNG")
+    return b.getvalue()
+
+
 def bloque_compartir(canton: str, P: pd.DataFrame, clave: str, anio: str = "Todos"):
-    """Imagen para historias y botones para compartir directamente, sin descargar."""
+    """Tarjeta compacta: miniatura de la imagen para historias y botones para compartir sin descargar."""
     validos = P[P.tema != tz.SIN_CLASIFICAR]
     temas_top = tuple(validos.tema.value_counts().head(5).items())
     con_fecha = P.fecha[P.fecha.str.match(r"^\d{4}", na=False)]
@@ -1057,19 +1072,15 @@ def bloque_compartir(canton: str, P: pd.DataFrame, clave: str, anio: str = "Todo
     enlace = f"{APP_URL}/?canton={quote(canton)}"
     png = imagen_historia(canton, provincia_de(canton), len(P), P[["sesion", "acta_id"]].drop_duplicates().shape[0],
                           round(100 * P.firme.mean()) if len(P) else 0, temas_top, periodo, APP_URL)
-    with st.container(border=True):
-        st.markdown("#### Compartir en redes sociales")
-        c1, c2 = st.columns([3, 1], gap="large")
-        with c1:
-            st.caption("Comparta la imagen de este cantón directamente en sus redes, sin descargarla. En el teléfono, "
-                       "«Compartir imagen» abre una ventana con el botón para enviarla a Instagram, WhatsApp, "
-                       "Facebook u otra aplicación.")
-            st.iframe(compartir.html_botones(png, canton, enlace), height=150)
-            st.download_button("Descargar imagen", png, f"Historia {canton}.png", "image/png",
-                               icon=":material/download:", key=f"dl_hist_{clave}_{canton}_{anio}",
-                               on_click=evento, args=("descarga_imagen", canton))
-        with c2:
-            st.image(png, width=170)
+    mini = base64.b64encode(imagen_miniatura(png)).decode()
+    st.markdown(f'<div class="comp-cab"><img src="data:image/png;base64,{mini}" alt="Imagen para historias">'
+                '<div><h4>Compartir en redes</h4><p>Una imagen lista para historias, con el logo de Cívica. '
+                'Se comparte sin descargarla.</p></div></div>', unsafe_allow_html=True)
+    st.iframe(compartir.html_botones(png, canton, enlace),
+              height=104 if st.session_state.get("dispositivo") == "Teléfono" else 84)
+    st.download_button("Descargar imagen", png, f"Historia {canton}.png", "image/png", type="tertiary",
+                       icon=":material/download:", key=f"dl_hist_{clave}_{canton}_{anio}",
+                       on_click=evento, args=("descarga_imagen", canton))
 
 
 # ------------------------------------------------------------------ Secciones (páginas)
@@ -1215,11 +1226,6 @@ def pagina_explorar():
                  "La inteligencia artificial lee los acuerdos de esta vista y escribe un resumen en lenguaje "
                  "sencillo. Está disponible para el equipo con sesión iniciada.")
     analisis_ia(A, alcance, f"ia_explorar_{alcance}")
-    with st.container(key="invitacion"):
-        c1, c2 = st.columns([3, 1], vertical_alignment="center")
-        c1.markdown("#### ¿Quiere ver un cantón en detalle?\nEn «Mi cantón» encuentra su perfil, el informe en PDF "
-                    "y la imagen para compartir en redes.")
-        c2.page_link(PAGINA_CANTON, label="Ir a Mi cantón", icon=":material/arrow_forward:")
 
 
 def elegir_canton(c):
@@ -1285,8 +1291,8 @@ def pagina_canton():
         chips += f'<span>✔ {round(100 * P.firme.mean())}% en firme</span>'
         cob = control.cobertura(actas_todas[actas_todas.estado == "publicada"], elegido, anio, IGNORADOS)
         if cob:
-            chips += (f'<span title="Según la numeración de las actas">📚 Tenemos {cob[0]} de {cob[1]} sesiones '
-                      f'ordinarias de {cob[2]}</span>')
+            chips += (f'<span>📚 {cob[0]} de {plural(cob[1], "sesión ordinaria", "sesiones ordinarias")} '
+                      f'de {cob[2]} en la plataforma</span>')
     mm = minimapa(elegido)
     mm_html = f'<div class="minimapa">{mm}<small>Dónde queda</small></div>' if mm else ""
     st.markdown(f'<div class="ficha"><div class="txt"><div class="prov">Provincia de {esc(provincia_de(elegido))}'
@@ -1337,19 +1343,19 @@ def pagina_canton():
                 st.caption(f"{r.sesion} · Acuerdo {r.numero or 's. n.'} · {r.votacion or ''}"
                            f"{' · en firme' if r.firme else ''}")
 
-    with st.container(key="llevelo"):
-        titulo_ayuda("Llévelo y compártalo",
-                     "**Compartir imagen** abre una ventana con la imagen de este cantón y el botón para enviarla "
-                     "a Instagram, WhatsApp u otra aplicación, sin descargarla. **Informe PDF** arma un documento "
-                     "con el diseño de Cívica para imprimir o enviar.")
+    k1, k2 = st.columns([1.9, 1], gap="medium")
+    with k1, st.container(border=True, key="caja_compartir", height="stretch"):
         bloque_compartir(elegido, P, "canton", anio)
-        ci1, ci2 = st.columns([3, 1], vertical_alignment="center")
-        con_lista = ci1.checkbox("Incluir en el informe la lista completa de acuerdos", value=False,
-                                 key=f"lista_{elegido}_{anio}",
-                                 help="Agrega al final cada acuerdo con su texto. El informe queda más largo.")
+    with k2, st.container(border=True, key="caja_informe", height="stretch"):
+        st.markdown("#### Informe en PDF")
+        st.caption("Un documento con el diseño de Cívica para imprimir o enviar.")
+        con_lista = st.checkbox("Incluir la lista completa de acuerdos", value=False,
+                                key=f"lista_{elegido}_{anio}",
+                                help="Agrega al final cada acuerdo con su texto. El informe queda más largo.")
         clave_inf = f"pdf_{elegido}_{anio}_{con_lista}"
-        if ci2.button("Preparar informe PDF", key=f"btn_{clave_inf}", width="stretch",
-                      icon=":material/picture_as_pdf:"):
+        ci2 = st
+        if st.button("Preparar informe", key=f"btn_{clave_inf}", width="stretch",
+                     icon=":material/picture_as_pdf:"):
             evento("informe_pdf", elegido)
             with st.spinner("Armando el informe…"):
                 st.session_state[clave_inf] = informe.generar(

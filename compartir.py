@@ -30,17 +30,21 @@ def html_botones(png: bytes, canton: str, enlace: str) -> str:
 <style>
   body {{ margin: 0; font-family: Figtree, system-ui, sans-serif; color: {AZUL}; }}
   .fila {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}
-  button, .red {{ font: 600 15px Figtree, system-ui, sans-serif; border: 0; border-radius: 999px; padding: 0 18px;
-                 cursor: pointer; text-decoration: none; color: #fff; height: 44px; box-sizing: border-box;
+  .fila {{ gap: 6px; }}
+  button, .red {{ font: 600 14px Figtree, system-ui, sans-serif; border: 0; border-radius: 999px; padding: 0 13px;
+                 cursor: pointer; text-decoration: none; color: #fff; height: 36px; box-sizing: border-box;
                  display: inline-flex; align-items: center; gap: 6px; line-height: 1; white-space: nowrap; }}
-  #compartir {{ background: {NARANJA}; font-size: 16px; padding: 0 22px; }}
+  button:hover, .red:hover {{ filter: brightness(1.08); }}
+  #instagram {{ background: linear-gradient(45deg, #F58529, #DD2A7B 50%, #8134AF); }}
+  #compartir {{ background: {NARANJA}; }}
   #copiar {{ background: #F3F3F3; color: {AZUL}; }}
-  #msg {{ font-size: 13px; color: #5A7184; margin-top: 8px; min-height: 18px; }}
+  #msg {{ font-size: 13px; color: #5A7184; margin-top: 6px; min-height: 18px; line-height: 1.35; }}
 </style>
 <div class="fila">
-  <button id="compartir">📤 Compartir imagen</button>
+  <button id="instagram">Instagram</button>
   {enlaces}
-  <button id="copiar">🔗 Copiar enlace</button>
+  <button id="compartir">📤 Más…</button>
+  <button id="copiar">🔗 Enlace</button>
 </div>
 <div id="msg"></div>
 <script>
@@ -52,7 +56,7 @@ async function archivo() {{
   return new File([b], D.nombre, {{ type: "image/png" }});
 }}
 
-function ventana() {{
+function ventana(aviso) {{
   // Página propia, fuera del marco de Streamlit, donde el menú «Compartir» del teléfono sí funciona
   const pag = `<!doctype html><html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Compartir · ${{D.canton}}</title>
@@ -63,7 +67,7 @@ padding:15px;cursor:pointer;text-decoration:none}}#s{{background:#EB6E38;color:#
 p{{font-size:14px;color:#C9DBE6;max-width:380px;margin:12px auto}}</style></head><body>
 <img id="i" alt="Imagen para compartir"><button id="s">📤 Compartir</button>
 <a id="d" download="${{D.nombre}}">Guardar imagen</a>
-<p id="m">Toque «Compartir» y elija Instagram, WhatsApp, Facebook u otra aplicación.</p>
+<p id="m">${{aviso || "Toque «Compartir» y elija Instagram, WhatsApp, Facebook u otra aplicación."}}</p>
 <script>
 const D=${{JSON.stringify(D).replace(/</g,"\\\\u003c")}};
 document.getElementById("i").src=D.img; document.getElementById("d").href=D.img;
@@ -82,7 +86,7 @@ document.getElementById("s").onclick=async()=>{{
   else msg("Se abrió una ventana para compartir la imagen.");
 }}
 
-document.getElementById("compartir").onclick = async () => {{
+async function compartirImagen(aviso) {{
   // 1) Si el navegador lo permite aquí mismo, se comparte directo
   try {{
     const f = await archivo();
@@ -95,7 +99,17 @@ document.getElementById("compartir").onclick = async () => {{
     if (e.name === "AbortError") return;
   }}
   // 2) Si no, se abre una ventana propia donde sí se puede
-  ventana();
+  ventana(aviso);
+}}
+
+document.getElementById("compartir").onclick = () => compartirImagen();
+// Instagram no tiene enlace para compartir desde la web: se usa el menú «Compartir» del teléfono
+document.getElementById("instagram").onclick = () => {{
+  const movil = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  compartirImagen(movil
+    ? "Toque «Compartir» y elija Instagram para subirla a su historia."
+    : "Instagram solo permite publicar historias desde el teléfono. Toque «Guardar imagen» y súbala desde la aplicación de Instagram.");
+  if (!movil) msg("Instagram solo permite publicar historias desde el teléfono: guarde la imagen y súbala desde la aplicación.");
 }};
 
 document.getElementById("copiar").onclick = async () => {{
