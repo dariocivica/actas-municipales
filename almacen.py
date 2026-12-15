@@ -290,6 +290,17 @@ def verificar(usuario: str, clave: str):
     return {"usuario": fila[0], "nombre": fila[1] or fila[0], "rol": fila[2]}
 
 
+def datos_sesion(usuario: str):
+    """Para recordar la sesión: datos del usuario activo y una huella de su contraseña (si la cambia, la sesión
+    guardada deja de valer)."""
+    with motor().connect() as con:
+        fila = con.execute(text("SELECT usuario, nombre, rol, hash, activo FROM usuarios WHERE usuario=:u"),
+                           dict(u=usuario)).fetchone()
+    if not fila or not fila[4]:
+        return None
+    return {"usuario": fila[0], "nombre": fila[1] or fila[0], "rol": fila[2]}, fila[3][:16]
+
+
 def actualizar_usuario(usuario: str, rol: str | None = None, activo: bool | None = None,
                        nombre: str | None = None) -> None:
     with motor().begin() as con:

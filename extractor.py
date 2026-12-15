@@ -22,13 +22,13 @@ TESAURO:
 {tesauro}
 
 {pista_canton}
-
+{extra_asistencia}
 Responde SOLO con JSON con esta forma:
 {{"canton": "", "sesion": "tipo y número, ej. Ordinaria 45-2026", "fecha": "AAAA-MM-DD o vacío",
   "acuerdos": [{{"numero": "", "titulo": "resumen claro de máximo 15 palabras",
                  "texto": "texto del acuerdo, resumido fielmente si pasa de 700 caracteres",
                  "tema": "", "subtema": "", "votacion": "ej. unanimidad, 5 votos a favor",
-                 "firme": true}}]}}
+                 "firme": true}}]{campo_asistencia}}}
 Si el fragmento no tiene acuerdos, devuelve "acuerdos": [].
 
 TEXTO DEL ACTA:
@@ -74,7 +74,7 @@ def texto_pdf(datos: bytes, avance=None) -> str:
         textos[i] = t
         avance(f"Leyendo página {i + 1} de {n}", 0.15 * (i + 1) / n)
 
-    LOTE = 4
+    LOTE = 10  # páginas por consulta: menos consultas = más actas por día con el plan gratuito
     for k in range(0, len(escaneadas), LOTE):
         grupo = escaneadas[k:k + LOTE]
         avance(f"Leyendo páginas escaneadas con IA ({k + len(grupo)} de {len(escaneadas)})",
@@ -132,18 +132,24 @@ def procesar_acta(nombre: str, datos: bytes, terminos: list, canton_dado: str = 
 
     canton = normalizar_canton(canton_dado) if canton_dado else ""
     meta = {"canton": canton, "sesion": "", "fecha": ""}
-    acuerdos, vistos = [], set()
+    acuerdos, vistos, asis_r = [], set(), []
     partes = fragmentos(texto, ia.TAM_FRAGMENTO)
     lista_tesauro = tz.para_prompt(terminos)
 
     for i, parte in enumerate(partes, start=1):
         avance(f"Buscando acuerdos (parte {i} de {len(partes)})", 0.35 + 0.6 * (i - 1) / len(partes))
+        con_asis = i == 1  # la lista de asistencia está al inicio: se pide en la misma consulta
         prompt = PROMPT_ACUERDOS.format(
             i=i, n=len(partes), archivo=nombre, tesauro=lista_tesauro, texto=parte,
+            extra_asistencia=EXTRA_ASISTENCIA.format(cargos=", ".join(CARGOS)) if con_asis else "",
+            campo_asistencia=(',\n  "asistencia": [{"nombre": "", "cargo": "", "nota": "", "estado": "", '
+                              '"sustituye_a": ""}]') if con_asis else "",
             pista_canton=f"El cantón es {canton}." if canton else
             "Identifica el cantón por el nombre de la municipalidad.",
         )
         r = ia.preguntar_json(prompt)
+        if con_asis:
+            asis_r = limpiar_asistencia(r.get("asistencia"))
         if not meta["canton"] and r.get("canton"):
             meta["canton"] = normalizar_canton(r["canton"])
         if not meta["sesion"] and r.get("sesion"):
@@ -169,11 +175,7 @@ def procesar_acta(nombre: str, datos: bytes, terminos: list, canton_dado: str = 
 
     meta["canton"] = meta["canton"] or "Sin cantón"
     meta["acuerdos"] = acuerdos
-    avance("Leyendo la asistencia", 0.97)
-    try:
-        meta["asistencia"] = asistencia_de_texto(nombre, texto)
-    except Exception:  # si falla, los acuerdos se guardan igual
-        meta["asistencia"] = []
+    meta["asistencia"] = asis_r  # ya vino en la primera consulta: no se gasta otra
     avance(f"Listo: {len(acuerdos)} acuerdos · {len(meta['asistencia'])} personas en la asistencia", 1.0)
     return meta
 
@@ -183,6 +185,14 @@ def procesar_acta(nombre: str, datos: bytes, terminos: list, canton_dado: str = 
 CARGOS = ["Alcaldía", "Vicealcaldía", "Regiduría propietaria", "Regiduría suplente",
           "Sindicatura propietaria", "Sindicatura suplente"]
 ESTADOS = ["presente", "justificada", "ausente"]
+
+EXTRA_ASISTENCIA = """
+ADEMÁS, en "asistencia" anota la lista de asistencia de la sesión (suele estar al inicio: "MIEMBROS PRESENTES",
+"AUSENTES", "en sustitución de…"). Cada persona UNA vez, con: "nombre" completo sin títulos; "cargo" exactamente uno
+de {cargos}; "nota" corta (ej. "Presidencia", "Distrito San Isidro") o ""; "estado": "presente", "justificada" o
+"ausente"; "sustituye_a": el propietario al que sustituye, o "". Un propietario sustituido es "ausente". No incluyas
+personal administrativo ni público. Si no hay lista de asistencia, deja "asistencia": [].
+"""
 
 PROMPT_ASISTENCIA = """Eres analista de actas de concejos municipales de Costa Rica.
 Este es el inicio del acta "{archivo}". Busca la lista de asistencia de la sesión: suele aparecer como
@@ -221,8 +231,12 @@ def asistencia_de_texto(nombre: str, texto: str) -> list[dict]:
     """Pide a la IA la lista de asistencia (está al inicio del acta). Devuelve [] si no la encuentra."""
     inicio = texto[:14000]
     r = ia.preguntar_json(PROMPT_ASISTENCIA.format(archivo=nombre, cargos=", ".join(CARGOS), texto=inicio))
+    return limpiar_asistencia(r.get("asistencia") if isinstance(r, dict) else [])
+
+
+def limpiar_asistencia(datos) -> list[dict]:
     lista, vistos = [], set()
-    for p in (r.get("asistencia") or []) if isinstance(r, dict) else []:
+    for p in datos if isinstance(datos, list) else []:
         if not isinstance(p, dict) or not str(p.get("nombre") or "").strip():
             continue
         nom = re.sub(r"\s+", " ", str(p["nombre"])).strip(" .,;")

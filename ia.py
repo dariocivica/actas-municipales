@@ -41,21 +41,37 @@ ANTHROPIC_MODEL = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-5-5")
 
 # Cuántos caracteres del acta se mandan por llamada. Los modelos locales
 # tienen menos memoria de contexto, por eso el fragmento es más pequeño.
-TAM_FRAGMENTO = 12000 if PROVIDER == "ollama" else 60000
+# Gemini lee textos muy largos: casi cualquier acta cabe en UNA sola consulta, lo que ahorra cuota.
+TAM_FRAGMENTO = 12000 if PROVIDER == "ollama" else (350000 if PROVIDER == "gemini" else 60000)
 
 
 class ErrorIA(RuntimeError):
     pass
 
 
-_modelo_gemini = os.getenv("GEMINI_MODEL", "")
+_modelo_fijo = os.getenv("GEMINI_MODEL", "")
+_modelos: list[str] = []
+# Uso del día (se reinicia solo). Cada modelo de Gemini tiene su propia cuota diaria gratuita:
+# cuando uno se agota, se pasa al siguiente.
+USO = {"fecha": "", "consultas": 0, "agotados": set(), "modelo": ""}
 
 
-def modelo_gemini() -> str:
-    """Si no se indicó GEMINI_MODEL, busca el modelo 'flash' más reciente disponible para su clave."""
-    global _modelo_gemini
-    if _modelo_gemini:
-        return _modelo_gemini
+def _hoy_pacifico() -> str:
+    # Las cuotas diarias de Gemini se renuevan a medianoche, hora del Pacífico (EE. UU.)
+    return time.strftime("%Y-%m-%d", time.gmtime(time.time() - 8 * 3600))
+
+
+def _al_dia():
+    if USO["fecha"] != _hoy_pacifico():
+        USO.update(fecha=_hoy_pacifico(), consultas=0, agotados=set())
+
+
+def modelos_gemini() -> list[str]:
+    """Modelos en orden de uso: primero los «flash-lite» (más cuota gratuita), luego los «flash».
+    Si se definió GEMINI_MODEL, va de primero."""
+    global _modelos
+    if _modelos:
+        return _modelos
     try:
         r = requests.get(f"{GEMINI_URL}/models", params={"key": os.getenv("GEMINI_API_KEY", ""),
                                                           "pageSize": 1000}, timeout=30)
@@ -66,20 +82,66 @@ def modelo_gemini() -> str:
     for m in r.json().get("models", []):
         nombre = m.get("name", "").removeprefix("models/")
         if ("generateContent" in m.get("supportedGenerationMethods", []) and "flash" in nombre
-                and not any(x in nombre for x in ("lite", "image", "tts", "audio", "live", "exp", "thinking"))):
+                and not any(x in nombre for x in ("image", "tts", "audio", "live", "exp", "thinking", "8b"))):
             version = [int(n) for n in re.findall(r"\d+", nombre.split("-flash")[0])] or [0]
-            candidatos.append(("preview" not in nombre, version, nombre))  # prefiere versiones estables
-    if not candidatos:
+            # orden: lite antes que flash; estables antes que preview; versión más nueva primero
+            candidatos.append(("lite" not in nombre, "preview" in nombre, [-v for v in version], nombre))
+    _modelos = [c[3] for c in sorted(candidatos)][:6]
+    if _modelo_fijo:
+        _modelos = [_modelo_fijo] + [m for m in _modelos if m != _modelo_fijo]
+    if not _modelos:
         raise ErrorIA("Su clave de Gemini no tiene modelos 'flash' disponibles. Defina GEMINI_MODEL a mano.")
-    _modelo_gemini = max(candidatos)[2]
-    return _modelo_gemini
+    return _modelos
+
+
+def modelo_gemini() -> str:
+    _al_dia()
+    for m in modelos_gemini():
+        if m not in USO["agotados"]:
+            return m
+    return modelos_gemini()[0]
+
+
+def _cuota_diaria(r) -> bool:
+    t = r.text.lower()
+    return "perday" in t.replace("_", "").replace(" ", "") or "per day" in t or "daily" in t
+
+
+def _post_gemini(cuerpo: dict) -> dict:
+    """Envía la consulta. Si un modelo agotó su cuota del día, pasa al siguiente automáticamente."""
+    _al_dia()
+    for modelo in modelos_gemini():
+        if modelo in USO["agotados"]:
+            continue
+        for intento in range(5):
+            r = requests.post(f"{GEMINI_URL}/models/{modelo}:generateContent",
+                              params={"key": os.getenv("GEMINI_API_KEY", "")}, json=cuerpo, timeout=600)
+            if r.status_code == 429 and _cuota_diaria(r):
+                USO["agotados"].add(modelo)
+                break  # siguiente modelo
+            if r.status_code in (429, 500, 503):
+                time.sleep(min(10 * (intento + 1), 45))  # límite por minuto: esperar y reintentar
+                continue
+            if r.status_code == 404:
+                break  # modelo retirado: siguiente
+            if not r.ok:
+                raise ErrorIA(f"Gemini respondió con error {r.status_code}: {r.text[:300]}")
+            USO["consultas"] += 1
+            USO["modelo"] = modelo
+            return r.json()
+        else:
+            continue
+    if len(USO["agotados"]) >= len(modelos_gemini()):
+        raise ErrorIA("Se acabó por hoy la cuota gratuita de Gemini en todos los modelos. Se renueva entre la 1 y "
+                      "las 2 de la madrugada (hora de Costa Rica).")
+    raise ErrorIA("Gemini está muy ocupado o se alcanzó el límite por minuto. Espere unos minutos e intente de nuevo.")
 
 
 def descripcion() -> str:
     if PROVIDER == "ollama":
         return f"Ollama · {OLLAMA_MODEL}"
     if PROVIDER == "gemini":
-        return f"Google Gemini · {_modelo_gemini or 'modelo Flash automático'}"
+        return f"Google Gemini · {USO['modelo'] or _modelo_fijo or 'modelo automático'}"
     return f"Claude API · {ANTHROPIC_MODEL}"
 
 
@@ -88,21 +150,11 @@ def _gemini(prompt: str, json_mode: bool) -> str:
               "generationConfig": {"temperature": 0}}
     if json_mode:
         cuerpo["generationConfig"]["responseMimeType"] = "application/json"
-    url = f"{GEMINI_URL}/models/{modelo_gemini()}:generateContent"
-    for intento in range(6):
-        r = requests.post(url, params={"key": os.getenv("GEMINI_API_KEY", "")}, json=cuerpo, timeout=600)
-        if r.status_code in (429, 500, 503):
-            # Plan gratis: pocas consultas por minuto. Esperamos y reintentamos.
-            time.sleep(min(15 * (intento + 1), 60))
-            continue
-        if not r.ok:
-            raise ErrorIA(f"Gemini respondió con error {r.status_code}: {r.text[:300]}")
-        datos = r.json()
-        try:
-            return "".join(p.get("text", "") for p in datos["candidates"][0]["content"]["parts"])
-        except (KeyError, IndexError):
-            raise ErrorIA(f"Gemini no devolvió texto: {str(datos)[:300]}")
-    raise ErrorIA("Se alcanzó el límite del plan gratuito de Gemini. Espere unos minutos o pruebe mañana.")
+    datos = _post_gemini(cuerpo)
+    try:
+        return "".join(p.get("text", "") for p in datos["candidates"][0]["content"]["parts"])
+    except (KeyError, IndexError):
+        raise ErrorIA(f"Gemini no devolvió texto: {str(datos)[:300]}")
 
 
 def preguntar(prompt: str, json_mode: bool = False) -> str:
@@ -151,19 +203,11 @@ def leer_imagenes(imagenes: list[bytes]) -> str:
         partes = [{"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(im).decode()}}
                   for im in imagenes] + [{"text": instruccion}]
         cuerpo = {"contents": [{"role": "user", "parts": partes}], "generationConfig": {"temperature": 0}}
-        url = f"{GEMINI_URL}/models/{modelo_gemini()}:generateContent"
-        for intento in range(6):
-            r = requests.post(url, params={"key": os.getenv("GEMINI_API_KEY", "")}, json=cuerpo, timeout=600)
-            if r.status_code in (429, 500, 503):
-                time.sleep(min(15 * (intento + 1), 60))
-                continue
-            if not r.ok:
-                raise ErrorIA(f"Gemini respondió con error {r.status_code}: {r.text[:300]}")
-            try:
-                return "".join(p.get("text", "") for p in r.json()["candidates"][0]["content"]["parts"])
-            except (KeyError, IndexError):
-                return ""
-        raise ErrorIA("Se alcanzó el límite del plan gratuito de Gemini. Espere unos minutos e intente de nuevo.")
+        datos = _post_gemini(cuerpo)
+        try:
+            return "".join(p.get("text", "") for p in datos["candidates"][0]["content"]["parts"])
+        except (KeyError, IndexError):
+            return ""
     if PROVIDER == "anthropic":
         import anthropic
         contenido = [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",

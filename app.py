@@ -157,6 +157,7 @@ section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
 .st-key-ejemplos button p {{ font-size: 14px; }}
 .st-key-pie_equipo {{ justify-content: center; margin-top: -6px; }}
 .st-key-nav_movil {{ display: none !important; }}
+.st-key-galleta {{ display: none; }}
 .paso-card {{ background: {AIRE}; border-radius: 18px; padding: 16px 18px; height: 100%; }}
 .paso-card b {{ display: block; color: {AZUL}; font-size: 16px; margin: 6px 0 4px; }}
 .paso-card span {{ color: #3D5A6E; font-size: 14px; line-height: 1.5; }}
@@ -345,6 +346,82 @@ DESCRIPCION_ROLES = {
 HAY_USUARIOS = False  # se actualiza al leer la base de datos
 
 
+# ---------- Sesión recordada en el dispositivo (para no tener que entrar de nuevo cada vez)
+import base64 as _b64
+import hashlib as _hashlib
+import hmac as _hmac_mod
+import time as _time_mod
+
+COOKIE_SESION = "civica_sesion"
+DIAS_SESION = int(os.getenv("DIAS_SESION", "30"))
+_SECRETO = (os.getenv("SESSION_SECRET") or _hashlib.sha256(
+    ("civica|" + CLAVE_MAESTRA + "|" + os.getenv("DATABASE_URL", "local")).encode()).hexdigest()).encode()
+
+
+def _huella_admin() -> str:
+    return _hashlib.sha256(("admin|" + CLAVE_MAESTRA).encode()).hexdigest()[:16]
+
+
+def _firmar(carga: str) -> str:
+    return _hmac_mod.new(_SECRETO, carga.encode(), _hashlib.sha256).hexdigest()[:32]
+
+
+def crear_ficha(usuario: str) -> str:
+    huella = _huella_admin() if usuario == "admin" else (almacen.datos_sesion(usuario) or (None, ""))[1]
+    carga = _b64.urlsafe_b64encode(json.dumps(
+        {"u": usuario, "e": int(_time_mod.time()) + DIAS_SESION * 86400, "h": huella}).encode()).decode()
+    return f"{carga}.{_firmar(carga)}"
+
+
+def leer_ficha(ficha: str):
+    try:
+        carga, firma = ficha.split(".")
+        if not _hmac_mod.compare_digest(firma, _firmar(carga)):
+            return None
+        d = json.loads(_b64.urlsafe_b64decode(carga.encode()))
+        if d["e"] < _time_mod.time():
+            return None
+        if d["u"] == "admin":
+            if CLAVE_MAESTRA and d["h"] == _huella_admin():
+                return {"usuario": "admin", "nombre": "Administración principal", "rol": "admin"}
+            return None
+        res = almacen.datos_sesion(d["u"])
+        return res[0] if res and _hmac_mod.compare_digest(res[1], d["h"]) else None
+    except Exception:
+        return None
+
+
+def _galleta(valor: str, segundos: int):
+    """Guarda (o borra, con 0 segundos) la sesión en el navegador."""
+    st.html(f"<script>document.cookie='{COOKIE_SESION}={valor}; max-age={segundos}; path=/; SameSite=Lax'"
+            f" + (location.protocol === 'https:' ? '; Secure' : '');</script>", unsafe_allow_javascript=True)
+
+
+def recordar_sesion(usuario: str):
+    st.session_state["galleta_pendiente"] = (crear_ficha(usuario), DIAS_SESION * 86400)
+
+
+def olvidar_sesion():
+    st.session_state["galleta_pendiente"] = ("", 0)
+    st.session_state["sin_recuperar"] = True  # no volver a entrar con la galleta vieja en esta visita
+
+
+def restaurar_sesion():
+    """Al abrir la página: si el navegador tiene una sesión válida, se entra sin pedir contraseña."""
+    if st.session_state.get("usuario") or st.session_state.get("sin_recuperar"):
+        return
+    try:
+        ficha = st.context.cookies.get(COOKIE_SESION)
+    except Exception:
+        ficha = None
+    if ficha:
+        datos = leer_ficha(ficha)
+        if datos:
+            st.session_state.usuario = datos
+        else:
+            olvidar_sesion()
+
+
 def usuario_actual():
     return st.session_state.get("usuario")
 
@@ -388,6 +465,7 @@ try:
         IGNORADOS = set()
     terminos = tz.parsear(texto_tesauro())
     HAY_USUARIOS = not almacen.usuarios_df().empty
+    restaurar_sesion()
 except Exception as e:
     st.markdown(f'<div class="hero"><h1>Acuerdos municipales</h1><p>No se pudo conectar con la base de datos.</p>{ARCOS}</div>',
                 unsafe_allow_html=True)
@@ -488,6 +566,7 @@ def panel_equipo():
         if st.button("Cerrar sesión", width="stretch", icon=":material/logout:"):
             almacen.registrar(u["usuario"], "Cerró sesión")
             st.session_state.usuario = None
+            olvidar_sesion()
             st.rerun()
     else:
         import time as _t
@@ -499,6 +578,8 @@ def panel_equipo():
             with st.form("ingreso", border=False):
                 usr = st.text_input("Usuario", placeholder="Su usuario")
                 pwd = st.text_input("Contraseña", type="password")
+                recordar = st.checkbox(f"Mantener la sesión abierta en este dispositivo ({DIAS_SESION} días)",
+                                       value=True, help="No la marque en computadoras compartidas o públicas.")
                 entrar = st.form_submit_button("Entrar", type="primary", width="stretch", icon=":material/login:")
             if entrar and usr and pwd:
                 import hmac as _hmac
@@ -509,6 +590,9 @@ def panel_equipo():
                 if datos:
                     st.session_state.usuario = datos
                     st.session_state.intentos = 0
+                    st.session_state.pop("sin_recuperar", None)
+                    if recordar:
+                        recordar_sesion(datos["usuario"])
                     almacen.registrar(datos["usuario"], "Inició sesión")
                     st.rerun()
                 else:
@@ -1674,6 +1758,13 @@ def seccion_cargar():
     st.info("Las actas nuevas quedan **pendientes de aprobación**. Un Administrador las revisa en la pestaña "
             "**Revisión** antes de que el público las vea. El archivo original no se guarda: solo el texto de los "
             "acuerdos, así se ocupa muy poco espacio.", icon=":material/fact_check:")
+    if ia.PROVIDER == "gemini":
+        ia._al_dia()
+        agot = len(ia.USO["agotados"])
+        st.caption(f":material/bolt: IA de hoy: {ia.USO['consultas']} consultas"
+                   + (f" · modelo en uso: {ia.USO['modelo']}" if ia.USO["modelo"] else "")
+                   + (f" · {agot} modelo(s) ya sin cuota hoy; se pasa al siguiente automáticamente" if agot else "")
+                   + ". Cada acta usa normalmente una sola consulta.")
     if not terminos:
         st.warning("Primero guarde su tesauro en la pestaña **Tesauro**.")
     canton_dado = st.selectbox("Cantón de estas actas", ["(detectar automáticamente)"] + CANTONES)
@@ -2352,6 +2443,10 @@ st.markdown(f'<div class="pie">Una herramienta de <b>Cívica</b> · civicacr.com
             f'{visitas_totales():,} visitas'.replace(",", ".") +
             ' · Los acuerdos se extraen con IA: verifique la información con el acta original.</div>',
             unsafe_allow_html=True)
+if st.session_state.get("galleta_pendiente"):
+    with st.container(key="galleta"):
+        _galleta(*st.session_state.pop("galleta_pendiente"))
+
 with st.container(horizontal=True, key="pie_equipo"):
     _u = usuario_actual()
     with st.popover(f"Sesión: {_u['nombre'].split()[0]}" if _u else "Acceso del equipo",
