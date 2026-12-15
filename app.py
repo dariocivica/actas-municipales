@@ -75,7 +75,7 @@ st.markdown(f"""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap');
 html, body, .stApp, [class*="css"], button, input, textarea, select, .stMarkdown {{ font-family: 'Figtree', sans-serif; }}
-.block-container {{ padding-top: 4.4rem; max-width: 1280px; }}
+.block-container {{ padding-top: 6rem; max-width: 1280px; }}
 h1, h2, h3, h4 {{ font-family: 'Figtree', sans-serif; font-weight: 800 !important; color: {AZUL}; letter-spacing: -.01em; }}
 section[data-testid="stSidebar"] {{ background: {AIRE}; }}
 section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
@@ -105,9 +105,31 @@ section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
 .pill {{ display: inline-block; border-radius: 999px; padding: 2px 10px; font-size: 12px; font-weight: 600;
         margin-right: 6px; }}
 
-.perfil {{ background: {AIRE}; border-radius: 22px; padding: 22px 26px; margin-bottom: 16px; }}
-.perfil h2 {{ margin: 0; font-size: 32px; }}
-.perfil .prov {{ color: {GRIS_TEXTO}; font-size: 15px; }}
+.st-key-buscador {{ background: {AZUL}; border-radius: 26px; padding: 26px 34px 20px; margin: 0 0 14px;
+                    position: relative; overflow: hidden; }}
+.st-key-buscador .etiqueta {{ font-size: 14px; font-weight: 700; color: #C9DBE6; text-align: center; }}
+.st-key-buscador h1 {{ color: #fff !important; text-align: center; font-size: clamp(24px, 3vw, 34px);
+                      margin: 2px 0 6px; padding: 0; }}
+.st-key-buscador [data-testid="stWidgetLabel"] p {{ color: #D5E3EC !important; }}
+.st-key-buscador [data-baseweb="select"] > div {{ border-radius: 999px; min-height: 48px; font-size: 16px;
+                                                 border: 0; padding-left: 8px; }}
+.st-key-buscador .rapidos {{ color: #C9DBE6; font-size: 13px; }}
+.st-key-rapidos {{ justify-content: center; }}
+.st-key-rapidos button {{ background: #2C6A8C !important; color: #fff !important; border: 0 !important;
+                         min-height: 30px; padding: 2px 14px; }}
+.st-key-rapidos button p {{ font-size: 13px; }}
+.st-key-rapidos button:hover {{ background: {VERDE} !important; }}
+.ficha {{ display: flex; align-items: center; gap: 24px; background: {AIRE}; border-radius: 22px;
+         padding: 20px 26px; margin: 0 0 18px; }}
+.ficha .txt {{ flex: 1; min-width: 0; }}
+.ficha .prov {{ color: {VERDE}; font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }}
+.ficha h2 {{ margin: 2px 0 6px; font-size: 28px; padding: 0; }}
+.ficha .frase {{ color: {AZUL}; font-size: 17px; line-height: 1.45; margin: 0 0 12px; max-width: 60ch; }}
+.ficha .chips span {{ display: inline-block; background: #fff; color: {AZUL}; border-radius: 999px;
+                     padding: 4px 12px; font-size: 13px; margin: 0 6px 6px 0; }}
+.ficha .minimapa {{ flex: none; width: 210px; text-align: center; }}
+.ficha .minimapa svg {{ width: 100%; height: auto; display: block; }}
+.ficha .minimapa small {{ color: {GRIS_TEXTO}; font-size: 12px; }}
 
 .paso {{ display: flex; gap: 14px; align-items: flex-start; margin: 10px 0; }}
 .paso .n {{ flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center;
@@ -157,7 +179,7 @@ section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
 }}
 /* Teléfonos */
 @media (max-width: 640px) {{
-  .block-container {{ padding: 4rem 0.9rem 2rem !important; }}
+  .block-container {{ padding: 5.6rem 0.9rem 2rem !important; }}
   .hero {{ border-radius: 20px; padding: 22px 20px 24px; min-height: 0; margin-bottom: 12px; }}
   .hero h1 {{ font-size: 28px; max-width: none; }}
   .hero p {{ font-size: 15px; margin-bottom: 12px; }}
@@ -179,8 +201,11 @@ section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
   .kpi b {{ font-size: 24px; }}
   .kpi b.txt {{ font-size: 16px; }}
   .kpi span {{ font-size: 13px; }}
-  .perfil {{ padding: 16px 18px; border-radius: 18px; }}
-  .perfil h2 {{ font-size: 26px; }}
+  .st-key-buscador {{ padding: 20px 16px 14px; border-radius: 20px; }}
+  .ficha {{ flex-direction: column; align-items: stretch; gap: 10px; padding: 16px 18px; border-radius: 18px; }}
+  .ficha h2 {{ font-size: 24px; }}
+  .ficha .frase {{ font-size: 16px; }}
+  .ficha .minimapa {{ width: 140px; margin: 0 auto; }}
   .stTabs [data-baseweb="tab"] p {{ font-size: 14px; }}
   .stTabs [role="tablist"], .stTabs [data-baseweb="tab-list"] {{ flex-wrap: wrap !important; overflow: visible !important;
                                                                  row-gap: 2px; }}
@@ -656,6 +681,66 @@ def mapa(D, alto=560):
         st.caption("Sin límite en el mapa: " + ", ".join(faltan) + ".")
 
 
+
+@st.cache_data
+def _minimapa_base():
+    """Contornos de los cantones en coordenadas de un SVG pequeño (se calculan una vez)."""
+    geo = geo_cantones()
+    formas = {}
+    for f in geo["features"]:
+        xs, ys = _anillos(f["geometry"])
+        formas[f["id"]] = list(zip(xs, ys))
+    pts = [(x, y) for v in formas.values() for x, y in v if x is not None]
+    x0, x1 = min(p[0] for p in pts), max(p[0] for p in pts)
+    y0, y1 = min(p[1] for p in pts), max(p[1] for p in pts)
+    ancho = 300
+    k = ancho / (x1 - x0)
+    alto = round((y1 - y0) * k * 1.015)
+    caminos, centros = {}, {}
+    for c, v in formas.items():
+        px_ = [(x - x0) * k for x, y in v if x is not None]
+        py_ = [(y1 - y) * k * 1.015 for x, y in v if x is not None]
+        centros[c] = ((min(px_) + max(px_)) / 2, (min(py_) + max(py_)) / 2)
+        d, nuevo_trazo = [], True
+        for x, y in v:
+            if x is None:
+                nuevo_trazo = True
+                d.append("Z")
+                continue
+            d.append(("M" if nuevo_trazo else "L") + f"{(x - x0) * k:.1f} {(y1 - y) * k * 1.015:.1f}")
+            nuevo_trazo = False
+        caminos[c] = "".join(d)
+    return caminos, centros, ancho, alto
+
+
+def minimapa(canton: str) -> str:
+    """Mapa de Costa Rica con el cantón marcado en naranja. Devuelve '' si el cantón no tiene límite."""
+    try:
+        caminos, centros, ancho, alto = _minimapa_base()
+    except Exception:
+        return ""
+    if canton not in caminos:
+        return ""
+    fondo = "".join(f'<path d="{d}"/>' for c, d in caminos.items() if c != canton)
+    return (f'<svg viewBox="-4 -4 {ancho + 8} {alto + 8}" role="img" aria-label="Ubicación de {esc(canton)}">'
+            f'<g fill="#C9DBE6" stroke="#fff" stroke-width="0.6">{fondo}</g>'
+            f'<path d="{caminos[canton]}" fill="{NARANJA}" stroke="{AZUL}" stroke-width="1.2"/>'
+            f'<circle cx="{centros[canton][0]:.1f}" cy="{centros[canton][1]:.1f}" r="13" fill="{NARANJA}" '
+            f'fill-opacity=".25" stroke="{NARANJA}" stroke-width="2"/></svg>')
+
+
+def fecha_palabras(f: str) -> str:
+    """«2026-01-05» → «5 ene 2026»."""
+    try:
+        return f"{int(f[8:10])} {MESES_ES[int(f[5:7]) - 1]} {f[:4]}"
+    except (ValueError, IndexError, TypeError):
+        return f or "—"
+
+
+def plural(n: int, uno: str, varios: str) -> str:
+    return f"{n} {uno if n == 1 else varios}"
+
+
 def analisis_ia(D, alcance, clave, enfoque=""):
     """Botón que pide a la IA un análisis escrito; guarda el resultado mientras la sesión esté abierta."""
     guardado = st.session_state.get(clave)
@@ -834,20 +919,40 @@ def pagina_explorar():
         c2.page_link(PAGINA_CANTON, label="Ir a Mi cantón", icon=":material/arrow_forward:")
 
 
+def elegir_canton(c):
+    st.session_state["canton_elegido"] = c
+    st.session_state["anio_canton"] = "Todos"
+
+
 def pagina_canton():
     barra_superior()
-    cabecera("Mi cantón", "Conozca a su municipalidad",
-             "Escoja su cantón para ver qué decide su concejo municipal, descargar un informe y compartirlo.")
     if df.empty:
+        cabecera("Mi cantón", "¿Qué decide su municipalidad?")
         st.info("Todavía no hay actas publicadas.")
         return
     lista_c = sorted(df.canton.unique(), key=norm)
-    mas = df.canton.value_counts().index[0]
-    defecto = CANTON_URL if CANTON_URL in lista_c else mas
-    c1, c2 = st.columns([3, 1])
-    elegido = c1.selectbox("Su cantón", lista_c, index=lista_c.index(defecto), key="canton_elegido")
-    anios = sorted([a for a in df[df.canton == elegido].anio.unique() if a.isdigit()], reverse=True)
-    anio = c2.selectbox("Año", ["Todos"] + anios, key="anio_canton")
+    populares = list(df.canton.value_counts().index[:4])
+    defecto = CANTON_URL if CANTON_URL in lista_c else populares[0]
+    if st.session_state.get("canton_elegido") not in lista_c:
+        st.session_state["canton_elegido"] = defecto
+
+    # D · Buscador protagonista
+    with st.container(key="buscador"):
+        st.markdown('<div class="etiqueta">Mi cantón</div><h1>¿Qué decide su municipalidad?</h1>',
+                    unsafe_allow_html=True)
+        _, cb, ca, _ = st.columns([1, 4, 1.3, 1], vertical_alignment="bottom")
+        elegido = cb.selectbox("Escriba o escoja su cantón", lista_c, key="canton_elegido",
+                               placeholder="Escriba su cantón…")
+        anios = sorted([a for a in df[df.canton == elegido].anio.unique() if a.isdigit()], reverse=True)
+        if st.session_state.get("anio_canton") not in ["Todos"] + anios:
+            st.session_state["anio_canton"] = "Todos"
+        anio = ca.selectbox("Año", ["Todos"] + anios, key="anio_canton")
+        with st.container(horizontal=True, horizontal_alignment="center", vertical_alignment="center",
+                          gap="small", key="rapidos"):
+            st.markdown('<span class="rapidos">Más consultados:</span>', unsafe_allow_html=True)
+            for c in populares:
+                st.button(c, key=f"rapido_{c}", on_click=elegir_canton, args=(c,), type="secondary")
+
     if elegido != CANTON_URL:
         st.query_params["canton"] = elegido  # la dirección queda lista para compartir
     evento("consulta_canton", elegido, una_vez=True)
@@ -855,16 +960,31 @@ def pagina_canton():
     resto = df[df.canton != elegido]
     if anio != "Todos":
         P, resto = P[P.anio == anio], resto[resto.anio == anio]
-    ultima = P.fecha[P.fecha != ""].max() if (P.fecha != "").any() else "—"
-    st.markdown(f'<div class="perfil"><h2>{esc(elegido)}</h2><div class="prov">Provincia de '
-                f'{esc(provincia_de(elegido))}{" · " + esc(anio) if anio != "Todos" else ""}</div></div>',
-                unsafe_allow_html=True)
-    tarjetas([
-        ("📄", len(P), "acuerdos", AZUL),
-        ("🗓️", P[["sesion", "acta_id"]].drop_duplicates().shape[0], "sesiones", VERDE),
-        ("🕒", ultima, "última sesión cargada", AMARILLO),
-        ("✅", f"{round(100 * P.firme.mean()) if len(P) else 0}%", "acuerdos en firme", NARANJA),
-    ])
+
+    # F · Ficha del cantón: nombre, frase sencilla y mapa pequeño
+    n = len(P)
+    sesiones = P[["sesion", "acta_id"]].drop_duplicates().shape[0]
+    temas = P[P.tema != tz.SIN_CLASIFICAR].tema.value_counts()
+    periodo = f" en {anio}" if anio != "Todos" else ""
+    if n:
+        frase = f"El concejo municipal tomó <b>{plural(n, 'acuerdo', 'acuerdos')}</b>{periodo}"
+        frase += f" en {plural(sesiones, 'sesión', 'sesiones')}"
+        if len(temas):
+            empatados = list(temas[temas == temas.iloc[0]].index[:2])
+            frase += ", sobre todo de <b>" + "</b> y <b>".join(esc(t) for t in empatados) + "</b>"
+        frase += "."
+    else:
+        frase = f"Todavía no hay acuerdos de este cantón{periodo}."
+    chips = ""
+    if n:
+        ultima = P.fecha[P.fecha != ""].max() if (P.fecha != "").any() else ""
+        chips = (f'<span>📅 Última sesión: {esc(fecha_palabras(ultima))}</span>' if ultima else "")
+        chips += f'<span>✔ {round(100 * P.firme.mean())}% en firme</span>'
+    mm = minimapa(elegido)
+    mm_html = f'<div class="minimapa">{mm}<small>Dónde queda</small></div>' if mm else ""
+    st.markdown(f'<div class="ficha"><div class="txt"><div class="prov">Provincia de {esc(provincia_de(elegido))}'
+                f'</div><h2>{esc(elegido)}</h2><p class="frase">{frase}</p><div class="chips">{chips}</div></div>'
+                f'{mm_html}</div>', unsafe_allow_html=True)
     if P.empty:
         st.info("No hay acuerdos de este cantón en el año elegido.")
         return
