@@ -130,6 +130,24 @@ section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
 .ficha .minimapa {{ flex: none; width: 210px; text-align: center; }}
 .ficha .minimapa svg {{ width: 100%; height: auto; display: block; }}
 .ficha .minimapa small {{ color: {GRIS_TEXTO}; font-size: 12px; }}
+.asis-frase {{ font-size: 17px; line-height: 1.5; color: {AZUL}; margin: 2px 0 10px; }}
+.asis-leyenda {{ display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: {GRIS_TEXTO}; margin-bottom: 4px; }}
+.asis-leyenda i {{ display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 5px;
+                  vertical-align: -1px; }}
+.asis-fila {{ display: grid; grid-template-columns: 38px minmax(0, 1.3fr) minmax(0, 1fr) 62px; gap: 12px;
+             align-items: center; padding: 9px 0; border-top: 1px solid #EEF1F3; }}
+.asis-ini {{ width: 36px; height: 36px; border-radius: 50%; background: #E3EEF2; color: {AZUL}; display: grid;
+            place-items: center; font-size: 13px; font-weight: 700; }}
+.asis-nom {{ font-weight: 700; color: {AZUL}; font-size: 15px; line-height: 1.25; overflow-wrap: anywhere; }}
+.asis-car {{ color: {GRIS_TEXTO}; font-size: 13px; line-height: 1.3; }}
+.asis-barra {{ display: flex; height: 11px; border-radius: 6px; overflow: hidden; background: #EEF1F3; }}
+.asis-num {{ text-align: right; font-size: 14px; color: {AZUL}; font-weight: 600; }}
+.asis-grid {{ overflow-x: auto; }}
+.asis-grid table {{ border-collapse: separate; border-spacing: 4px; font-size: 12px; }}
+.asis-grid th {{ color: {GRIS_TEXTO}; font-weight: 600; white-space: nowrap; padding: 0 2px; }}
+.asis-grid td.n {{ color: {AZUL}; font-size: 13px; white-space: nowrap; padding-right: 8px; }}
+.asis-grid td.c {{ width: 34px; min-width: 34px; height: 22px; border-radius: 5px; text-align: center;
+                  color: #fff; font-weight: 700; }}
 
 .paso {{ display: flex; gap: 14px; align-items: flex-start; margin: 10px 0; }}
 .paso .n {{ flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center;
@@ -206,6 +224,9 @@ section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
   .ficha h2 {{ font-size: 24px; }}
   .ficha .frase {{ font-size: 16px; }}
   .ficha .minimapa {{ width: 140px; margin: 0 auto; }}
+  .asis-fila {{ grid-template-columns: 34px minmax(0, 1fr) 54px; row-gap: 6px; }}
+  .asis-barra {{ grid-column: 2 / 4; grid-row: 2; }}
+  .asis-frase {{ font-size: 16px; }}
   .stTabs [data-baseweb="tab"] p {{ font-size: 14px; }}
   .stTabs [role="tablist"], .stTabs [data-baseweb="tab-list"] {{ flex-wrap: wrap !important; overflow: visible !important;
                                                                  row-gap: 2px; }}
@@ -290,6 +311,7 @@ def texto_tesauro() -> str:
 try:
     df_todos = almacen.acuerdos_df()
     actas_todas = almacen.actas_df()
+    asis_todos = almacen.asistencia_df()
     terminos = tz.parsear(texto_tesauro())
     HAY_USUARIOS = not almacen.usuarios_df().empty
 except Exception as e:
@@ -307,6 +329,13 @@ df_todos["estado"] = df_todos.acta_id.map(ESTADO_ACTA).fillna("publicada")
 df_todos["anio"] = df_todos["fecha"].fillna("").str[:4]
 df = df_todos[df_todos.estado == "publicada"].copy()
 PENDIENTES = actas_todas[actas_todas.estado == "borrador"]
+# Asistencia: cantón, fecha y sesión se toman del acta; al público solo la de actas publicadas
+_actas_i = actas_todas.set_index("id")
+for _c in ("canton", "fecha", "sesion"):
+    asis_todos[_c] = asis_todos.acta_id.map(_actas_i[_c]).fillna(asis_todos[_c]).astype(str)
+asis_todos["estado_acta"] = asis_todos.acta_id.map(ESTADO_ACTA).fillna("publicada")
+asis_todos["anio"] = asis_todos.fecha.str[:4]
+ASIS = asis_todos[asis_todos.estado_acta == "publicada"].copy()
 APP_URL = os.getenv("APP_URL", "https://acuerdosmunicipalescostarica.streamlit.app").rstrip("/")
 CANTON_URL = st.query_params.get("canton", "") or st.session_state.get("canton_enlace", "")
 if CANTON_URL:
@@ -475,7 +504,7 @@ PASOS_GUIA = [
      "En «Explorar» verá los temas más frecuentes, el mapa de cantones y los acuerdos por mes. "
      "Use los filtros para elegir provincia, cantón, tema o año."),
     ("lugar", AMARILLO, "Conozca su cantón",
-     "En «Mi cantón» escoja su cantón para ver su perfil, en qué se diferencia del resto del país, "
+     "En «Mi cantón» escoja su cantón para ver su perfil, la asistencia al concejo, en qué se diferencia del país, "
      "descargar un informe en PDF y compartirlo en redes."),
     ("chat", NARANJA, "Pregúntele a las actas",
      "Escriba una pregunta con sus palabras, por ejemplo «¿qué se ha decidido sobre agua en Acosta?». "
@@ -739,6 +768,185 @@ def fecha_palabras(f: str) -> str:
 
 def plural(n: int, uno: str, varios: str) -> str:
     return f"{n} {uno if n == 1 else varios}"
+
+
+# ------------------------------------------------------------------ Asistencia al concejo
+ORDEN_CARGOS = extractor.CARGOS
+GRUPO_CARGO = {"Alcaldía": "Alcaldía", "Vicealcaldía": "Alcaldía", "Regiduría propietaria": "Regidurías",
+               "Regiduría suplente": "Regidurías", "Sindicatura propietaria": "Sindicaturas",
+               "Sindicatura suplente": "Sindicaturas"}
+COLOR_ESTADO = {"presente": VERDE, "justificada": AMARILLO, "ausente": NARANJA}
+_TITULOS = {"lic", "licda", "licdo", "licenciada", "licenciado", "msc", "mba", "mag", "master", "sr", "sra",
+            "srta", "senor", "senora", "dr", "dra", "ing", "arq", "prof", "bach", "don", "dona", "regidor",
+            "regidora", "sindico", "sindica", "alcalde", "alcaldesa"}
+_ABREV = {"ma": "maria", "mª": "maria", "fco": "francisco", "jo": "jose", "gmo": "guillermo"}
+
+
+def _fichas_nombre(n: str) -> list:
+    t = re.sub(r"[^a-zñ ]", " ", norm(n).replace("mª", "ma ")).split()
+    t = [_ABREV.get(x, x) for x in t]
+    return [x for x in t if x not in _TITULOS and len(x) > 1 or x in ("y",)]
+
+
+def unificar_nombres(nombres) -> dict:
+    """Une variantes del mismo nombre («Ma. Fernanda Rojas» y «María Fernanda Rojas Mora»).
+    Devuelve {variante: nombre que se muestra}; se muestra la forma más completa."""
+    unicos = sorted(set(nombres), key=lambda n: (-len(_fichas_nombre(n)), -len(n)))
+    grupos = []  # [(fichas, forma_completa)]
+    mapa_ = {}
+    for n in unicos:
+        f = _fichas_nombre(n)
+        destino = None
+        for fg, forma in grupos:
+            if f and fg and f[0] == fg[0] and len(f) >= 2 and set(f) <= set(fg):
+                destino = forma
+                break
+        if destino is None:
+            grupos.append((f, n))
+            destino = n
+        mapa_[n] = destino
+    return mapa_
+
+
+def resumen_asistencia(A: pd.DataFrame) -> pd.DataFrame:
+    """Una fila por persona: cargo, sesiones, presentes, justificadas, ausentes y sustituciones."""
+    if A.empty:
+        return pd.DataFrame()
+    A = A.copy()
+    A["persona"] = A.nombre.map(unificar_nombres(A.nombre))
+    A = A.sort_values("fecha")
+    filas = []
+    for p, g in A.groupby("persona"):
+        g = g.drop_duplicates("acta_id", keep="last")
+        cargo = g.cargo.iloc[-1]
+        notas = [x for x in g.nota if x]
+        filas.append(dict(persona=p, cargo=cargo, nota=max(set(notas), key=notas.count) if notas else "",
+                          sesiones=len(g), presente=int((g.estado == "presente").sum()),
+                          justificada=int((g.estado == "justificada").sum()),
+                          ausente=int((g.estado == "ausente").sum()),
+                          sustituciones=int(((g.estado == "presente") & (g.sustituye_a != "")).sum())))
+    R = pd.DataFrame(filas)
+    R["orden"] = R.cargo.map({c: i for i, c in enumerate(ORDEN_CARGOS)}).fillna(9)
+    R["pct"] = R.presente / R.sesiones
+    return R.sort_values(["orden", "persona"], key=lambda c: c.map(norm) if c.name == "persona" else c)
+
+
+def _iniciales(n: str) -> str:
+    f = [x for x in n.split() if x[:1].isalpha() and norm(x).strip(".") not in _TITULOS]
+    return "".join(x[0].upper() for x in f[:2]) or "·"
+
+
+def seccion_asistencia(canton: str, anio: str, n_actas: int):
+    titulo_ayuda("Asistencia al concejo",
+                 "Quién estuvo presente en cada sesión, según la lista de asistencia de las actas. "
+                 "**Verde**: presente (incluye a suplentes que sustituyeron a un propietario). "
+                 "**Amarillo**: ausente con justificación o permiso. **Naranja**: ausente. "
+                 "La IA lee la lista y un Administrador la revisa antes de publicarla. Si ve un error, "
+                 "escríbanos.")
+    A = ASIS[ASIS.canton == canton]
+    if anio != "Todos":
+        A = A[A.anio == anio]
+    if A.empty:
+        st.info("Todavía no hay datos de asistencia de este cantón. Se agregan al cargar actas nuevas.",
+                icon=":material/groups:")
+        return
+    grupos = [g for g in ["Regidurías", "Sindicaturas", "Alcaldía"] if (A.cargo.map(GRUPO_CARGO) == g).any()]
+    ver = st.segmented_control("Ver", ["Todas"] + grupos, default="Todas", key=f"asis_ver_{canton}_{anio}",
+                               label_visibility="collapsed") or "Todas"
+    ses = A.acta_id.nunique()
+    # Frase de resumen
+    partes = []
+    rp = A[A.cargo == "Regiduría propietaria"]
+    if len(rp):
+        partes.append(f"las regidurías propietarias asistieron en promedio al "
+                      f"<b>{round(100 * (rp.estado == 'presente').mean())} %</b>")
+    al = A[A.cargo == "Alcaldía"]
+    if len(al):
+        pres_al = al.groupby("acta_id").estado.apply(lambda e: (e == "presente").any())
+        partes.append(f"la alcaldía estuvo presente en <b>{int(pres_al.sum())} de {len(pres_al)}</b>")
+    frase = f"En {plural(ses, 'sesión', 'sesiones')} con lista de asistencia"
+    frase += (", " + " y ".join(partes) + "." if partes else ".")
+    st.markdown(f'<p class="asis-frase">{frase}</p>', unsafe_allow_html=True)
+    if ses < n_actas:
+        st.caption(f"Hay lista de asistencia de {ses} de las {n_actas} sesiones cargadas de este cantón.")
+
+    V = A if ver == "Todas" else A[A.cargo.map(GRUPO_CARGO) == ver]
+    R = resumen_asistencia(V)
+    filas = []
+    for r in R.itertuples():
+        w = lambda v: f"{100 * v / r.sesiones:.1f}%"
+        extra = []
+        if r.justificada:
+            extra.append(plural(r.justificada, "justificada", "justificadas"))
+        if r.sustituciones:
+            extra.append(f"{r.sustituciones} en sustitución")
+        cargo_txt = r.cargo + (f" · {r.nota}" if r.nota else "") + (f" · {', '.join(extra)}" if extra else "")
+        filas.append(
+            f'<div class="asis-fila"><div class="asis-ini">{esc(_iniciales(r.persona))}</div>'
+            f'<div><div class="asis-nom">{esc(r.persona)}</div><div class="asis-car">{esc(cargo_txt)}</div></div>'
+            f'<div class="asis-barra" title="{r.presente} presente · {r.justificada} justificada · {r.ausente} ausente">'
+            f'<span style="width:{w(r.presente)};background:{VERDE}"></span>'
+            f'<span style="width:{w(r.justificada)};background:{AMARILLO}"></span>'
+            f'<span style="width:{w(r.ausente)};background:{NARANJA}"></span></div>'
+            f'<div class="asis-num">{r.presente} de {r.sesiones}</div></div>')
+    leyenda = "".join(f'<span><i style="background:{c}"></i>{t}</span>' for t, c in
+                      [("Presente", VERDE), ("Ausente con justificación", AMARILLO), ("Ausente", NARANJA)])
+    st.markdown(f'<div class="asis-leyenda">{leyenda}</div>{"".join(filas)}', unsafe_allow_html=True)
+
+    with st.expander("Ver asistencia sesión por sesión", icon=":material/calendar_month:"):
+        Vg = V.copy()
+        Vg["persona"] = Vg.nombre.map(unificar_nombres(Vg.nombre))
+        sesiones = (Vg[["acta_id", "fecha", "sesion"]].drop_duplicates("acta_id")
+                    .sort_values("fecha").tail(12))
+        if V.acta_id.nunique() > 12:
+            st.caption("Se muestran las 12 sesiones más recientes.")
+        cab = "".join(f'<th title="{esc(x.sesion)}">{esc(fecha_palabras(x.fecha)[:-5] if x.fecha else "s. f.")}</th>'
+                      for x in sesiones.itertuples())
+        letra = {"presente": "✓", "justificada": "J", "ausente": "✕"}
+        cuerpo = ""
+        for p in R.persona:
+            gp = Vg[Vg.persona == p].set_index("acta_id")
+            celdas = ""
+            for x in sesiones.itertuples():
+                if x.acta_id in gp.index:
+                    fila_p = gp.loc[[x.acta_id]].iloc[-1]
+                    e = fila_p.estado
+                    tip = e + (f" · sustituye a {fila_p.sustituye_a}" if fila_p.sustituye_a else "")
+                    celdas += f'<td class="c" style="background:{COLOR_ESTADO[e]}" title="{esc(tip)}">{letra[e]}</td>'
+                else:
+                    celdas += '<td class="c" style="background:#F1F3F4" title="No aparece en la lista"></td>'
+            cuerpo += f'<tr><td class="n">{esc(p)}</td>{celdas}</tr>'
+        st.markdown(f'<div class="asis-grid"><table><tr><th></th>{cab}</tr>{cuerpo}</table></div>',
+                    unsafe_allow_html=True)
+        st.caption("✓ presente · J ausente con justificación · ✕ ausente · gris: no aparece en la lista de esa sesión.")
+
+
+def editor_asistencia(acta_id: str, clave: str):
+    """Tabla para corregir la asistencia de un acta. Devuelve la tabla editada."""
+    A = asis_todos[asis_todos.acta_id == acta_id][["nombre", "cargo", "nota", "estado", "sustituye_a"]]
+    if A.empty:
+        A = pd.DataFrame(columns=["nombre", "cargo", "nota", "estado", "sustituye_a"])
+    A["orden"] = A.cargo.map({c: i for i, c in enumerate(ORDEN_CARGOS)}).fillna(9)
+    A = A.sort_values(["orden", "nombre"]).drop(columns="orden").reset_index(drop=True)
+    return st.data_editor(
+        A, hide_index=True, width="stretch", num_rows="dynamic", key=clave,
+        column_config={"nombre": st.column_config.TextColumn("Nombre", width="medium", required=True),
+                       "cargo": st.column_config.SelectboxColumn("Cargo", options=ORDEN_CARGOS, required=True),
+                       "nota": st.column_config.TextColumn("Nota", help="Presidencia, distrito, etc."),
+                       "estado": st.column_config.SelectboxColumn("Estado", options=extractor.ESTADOS,
+                                                                  required=True),
+                       "sustituye_a": st.column_config.TextColumn("Sustituye a")}), A
+
+
+def guardar_si_cambio(acta_id: str, editada: pd.DataFrame, original: pd.DataFrame) -> bool:
+    e = editada.fillna("").astype(str)
+    if e.reset_index(drop=True).equals(original.fillna("").astype(str).reset_index(drop=True)):
+        return False
+    e = e[e.nombre.str.strip() != ""].copy()
+    e.loc[~e.cargo.isin(ORDEN_CARGOS), "cargo"] = "Regiduría propietaria"
+    e.loc[~e.estado.isin(extractor.ESTADOS), "estado"] = "presente"
+    almacen.guardar_asistencia(acta_id, e.to_dict("records"))
+    return True
 
 
 def analisis_ia(D, alcance, clave, enfoque=""):
@@ -1018,6 +1226,8 @@ def pagina_canton():
                      "los acuerdos de un tema.")
         linea_tiempo(P, "canton")
     with st.container(border=True):
+        seccion_asistencia(elegido, anio, P.acta_id.nunique())
+    with st.container(border=True):
         titulo_ayuda("Acuerdos recientes",
                      "Los últimos acuerdos de este cantón. Toque uno para leer su texto, la votación y la sesión.")
         for r in P.sort_values("fecha", ascending=False).head(8).itertuples():
@@ -1178,6 +1388,13 @@ def seccion_datos_abiertos():
                            "actas_procesadas.csv", "text/csv", width="stretch", icon=":material/download:")
         e3.download_button("Tesauro · TXT", texto_tesauro().encode("utf-8"), "tesauro_civica.txt", "text/plain",
                            width="stretch", icon=":material/download:")
+        if not ASIS.empty:
+            asis_pub = ASIS[["acta_id", "canton", "fecha", "sesion", "nombre", "cargo", "nota", "estado",
+                             "sustituye_a"]].sort_values(["canton", "fecha", "cargo"])
+            f1, _, _ = st.columns(3)
+            f1.download_button("Asistencia al concejo · CSV", asis_pub.to_csv(index=False).encode("utf-8-sig"),
+                               "asistencia_concejos.csv", "text/csv", width="stretch", icon=":material/groups:",
+                               on_click=evento, args=("descarga_datos", "Asistencia"))
     c1, c2 = st.columns([3, 2], gap="large")
     with c1:
         st.markdown("#### Diccionario de datos")
@@ -1270,16 +1487,31 @@ def seccion_cargar():
     # La clave cambia después de cada proceso: así los archivos subidos se descartan de la memoria
     archivos = st.file_uploader("Actas", type=["pdf", "docx", "txt"], accept_multiple_files=True,
                                 key=f"subida_{st.session_state.get('subida_n', 0)}")
-    publicar_ya = False
+    publicar_ya = solo_asis = False
     if puede("usuarios"):
         publicar_ya = st.checkbox("Publicar de inmediato, sin pasar por revisión", value=False,
                                   help="Solo para Administradores. Úselo cuando ya revisó el acta por otro medio.")
+        solo_asis = st.checkbox("Si un acta ya estaba cargada, agregarle solo la lista de asistencia", value=True,
+                                help="Sirve para las actas que subió antes de que existiera la asistencia. "
+                                     "Los acuerdos no se duplican. Revise el resultado en la pestaña Asistencia.")
     if st.button("Procesar actas", type="primary", disabled=not archivos or not terminos, icon=":material/auto_awesome:"):
         import hashlib
         for f in archivos:
             datos_f = f.getvalue()
             huella = hashlib.sha256(datos_f).hexdigest()
             previa = almacen.acta_por_huella(huella)
+            if previa and solo_asis:
+                caja = st.status(f"{f.name} — ya estaba cargada: leyendo solo la asistencia", expanded=False)
+                try:
+                    lista = extractor.solo_asistencia(f.name, datos_f)
+                    n_p = almacen.guardar_asistencia(previa["id"], lista) if lista else 0
+                    almacen.registrar(quien(), "Agregó asistencia a un acta", f"{f.name} · {n_p} personas")
+                    caja.update(label=(f"✅ {f.name}: asistencia agregada ({n_p} personas)" if n_p else
+                                       f"⚠️ {f.name}: no se encontró lista de asistencia"),
+                                state="complete")
+                except Exception as e:
+                    caja.update(label=f"❌ {f.name}: {e}", state="error")
+                continue
             if previa:
                 cuando = pd.to_datetime(previa["creado"], unit="s").strftime("%Y-%m-%d") if previa["creado"] else ""
                 st.warning(f"**{f.name}** ya se había cargado ({previa['canton']}, {cuando}"
@@ -1304,7 +1536,8 @@ def seccion_cargar():
                 if res["fecha"] and not actas_todas[(actas_todas.canton == res["canton"]) &
                                                      (actas_todas.fecha == res["fecha"])].empty:
                     aviso = " ⚠️ Ya hay otra acta de este cantón con la misma fecha: revise si es repetida."
-                caja.update(label=f"✅ {f.name}: {len(res['acuerdos'])} acuerdos · {res['canton']} "
+                caja.update(label=f"✅ {f.name}: {len(res['acuerdos'])} acuerdos · "
+                                  f"{len(res.get('asistencia', []))} en la asistencia · {res['canton']} "
                                   f"{('· ' + res['fecha']) if res['fecha'] else ''}"
                                   f"{'' if publicar_ya else ' · pendiente de aprobación'}{aviso}",
                             state="complete")
@@ -1434,6 +1667,9 @@ def seccion_revision():
                                "numero": "N.º", "titulo": st.column_config.TextColumn("Acuerdo", width="large"),
                                "clasificacion": st.column_config.SelectboxColumn("Tema > Subtema", options=ops),
                                "texto": st.column_config.TextColumn("Texto", width="large")})
+            st.markdown("**Asistencia de la sesión**")
+            st.caption("Revise nombres, cargos y estados. Puede agregar o borrar filas.")
+            asis_ed, asis_orig = editor_asistencia(a.id, f"rev_asis_{a.id}")
             b1, b2, b3 = st.columns(3)
             aprobar = b1.button("Aprobar y publicar", key=f"apr_{a.id}", type="primary", width="stretch",
                                 icon=":material/check_circle:")
@@ -1449,6 +1685,7 @@ def seccion_revision():
                     if r.titulo != orig.at[r.id, "titulo"]:
                         almacen.cambiar_titulo(r.id, r.titulo)
                 almacen.borrar_acuerdos(quitar, a.id)
+                guardar_si_cambio(a.id, asis_ed, asis_orig)
                 if aprobar:
                     almacen.aprobar_acta(a.id, quien())
                     almacen.registrar(quien(), "Aprobó acta", f"{a.archivo} · {a.canton} · {len(ed) - len(quitar)} acuerdos")
@@ -1729,12 +1966,39 @@ def seccion_acuerdos_publicados():
         st.rerun()
 
 
+def seccion_asistencia_admin():
+    st.write("Corrija la lista de asistencia de un acta ya publicada, o revise la que se agregó a actas viejas.")
+    pub = actas_todas[actas_todas.estado == "publicada"].copy()
+    if pub.empty:
+        st.info("Todavía no hay actas publicadas.")
+        return
+    n_asis = asis_todos.groupby("acta_id").size()
+    pub["personas"] = pub.id.map(n_asis).fillna(0).astype(int)
+    sin = int((pub.personas == 0).sum())
+    if sin:
+        st.caption(f"{sin} de {len(pub)} actas publicadas no tienen asistencia. Para agregarla, vuelva a subirlas en "
+                   "«Cargar actas» con la casilla «agregarle solo la lista de asistencia».")
+    pub = pub.sort_values(["canton", "fecha"], ascending=[True, False])
+    etiquetas = {r.id: f"{r.canton} · {r.sesion or 's. n.'} · {r.fecha or 's. f.'} · {r.personas} personas"
+                 for r in pub.itertuples()}
+    elegida = st.selectbox("Acta", list(etiquetas), format_func=etiquetas.get, key="asis_admin_acta")
+    ed, orig = editor_asistencia(elegida, f"asis_admin_{elegida}")
+    if st.button("Guardar asistencia", type="primary", icon=":material/save:", key="asis_admin_guardar"):
+        if guardar_si_cambio(elegida, ed, orig):
+            almacen.registrar(quien(), "Corrigió asistencia", etiquetas[elegida])
+            st.success("Guardado.")
+            st.rerun()
+        else:
+            st.info("No hubo cambios.")
+
+
 def pagina_admin():
     barra_superior()
     cabecera("Equipo", "Administración", "Cargue actas, revíselas antes de publicarlas y cuide la calidad.")
     secciones = [("Cargar actas", seccion_cargar), ("Actas cargadas", seccion_actas)]
     if puede("usuarios"):
         secciones.append((f"Revisión ({len(PENDIENTES)})" if len(PENDIENTES) else "Revisión", seccion_revision))
+        secciones.append(("Asistencia", seccion_asistencia_admin))
     secciones += [("Acuerdos publicados", seccion_acuerdos_publicados), ("Calidad", seccion_calidad),
                   ("Visitas", seccion_visitas), ("Tesauro", seccion_tesauro), ("Reclasificar", seccion_reclasificar)]
     if puede("usuarios"):

@@ -169,8 +169,80 @@ def procesar_acta(nombre: str, datos: bytes, terminos: list, canton_dado: str = 
 
     meta["canton"] = meta["canton"] or "Sin cantón"
     meta["acuerdos"] = acuerdos
-    avance(f"Listo: {len(acuerdos)} acuerdos", 1.0)
+    avance("Leyendo la asistencia", 0.97)
+    try:
+        meta["asistencia"] = asistencia_de_texto(nombre, texto)
+    except Exception:  # si falla, los acuerdos se guardan igual
+        meta["asistencia"] = []
+    avance(f"Listo: {len(acuerdos)} acuerdos · {len(meta['asistencia'])} personas en la asistencia", 1.0)
     return meta
+
+
+# ---------- 2b. Asistencia de la sesión ----------
+
+CARGOS = ["Alcaldía", "Vicealcaldía", "Regiduría propietaria", "Regiduría suplente",
+          "Sindicatura propietaria", "Sindicatura suplente"]
+ESTADOS = ["presente", "justificada", "ausente"]
+
+PROMPT_ASISTENCIA = """Eres analista de actas de concejos municipales de Costa Rica.
+Este es el inicio del acta "{archivo}". Busca la lista de asistencia de la sesión: suele aparecer como
+"MIEMBROS PRESENTES", "REGIDORES PROPIETARIOS", "SÍNDICOS", "AUSENTES", "AUSENTES CON JUSTIFICACIÓN",
+"ALCALDE/ALCALDESA", "en sustitución de…".
+
+Anota a cada persona UNA sola vez, con:
+- "nombre": nombre completo, sin títulos (sin Lic., MSc., Sr., Sra., Dr., Ing., don, doña).
+- "cargo": exactamente uno de {cargos}.
+- "nota": detalle corto si lo hay, por ejemplo "Presidencia", "Vicepresidencia", "Distrito San Isidro". Si no, "".
+- "estado": "presente", "justificada" (ausente con justificación o permiso) o "ausente".
+- "sustituye_a": si es suplente y ocupa el lugar de un propietario, el nombre de ese propietario. Si no, "".
+Un propietario sustituido cuenta como "ausente" (o "justificada" si el acta lo dice).
+No incluyas personal administrativo (secretaría, asesoría legal) ni personas del público.
+No inventes nombres: si el acta no trae lista de asistencia, devuelve una lista vacía.
+
+Responde SOLO con JSON: {{"asistencia": [{{"nombre": "", "cargo": "", "nota": "", "estado": "",
+"sustituye_a": ""}}]}}
+
+INICIO DEL ACTA:
+{texto}
+"""
+
+
+def _cargo_valido(c: str) -> str:
+    n = norm(c)
+    if "vice" in n:
+        return "Vicealcaldía"
+    if "alcald" in n:
+        return "Alcaldía"
+    tipo = "Sindicatura" if "sindic" in n else "Regiduría"
+    return f"{tipo} {'suplente' if 'suplen' in n else 'propietaria'}"
+
+
+def asistencia_de_texto(nombre: str, texto: str) -> list[dict]:
+    """Pide a la IA la lista de asistencia (está al inicio del acta). Devuelve [] si no la encuentra."""
+    inicio = texto[:14000]
+    r = ia.preguntar_json(PROMPT_ASISTENCIA.format(archivo=nombre, cargos=", ".join(CARGOS), texto=inicio))
+    lista, vistos = [], set()
+    for p in (r.get("asistencia") or []) if isinstance(r, dict) else []:
+        if not isinstance(p, dict) or not str(p.get("nombre") or "").strip():
+            continue
+        nom = re.sub(r"\s+", " ", str(p["nombre"])).strip(" .,;")
+        if norm(nom) in vistos:
+            continue
+        vistos.add(norm(nom))
+        est = norm(p.get("estado"))
+        est = "justificada" if "justific" in est or "permiso" in est else ("ausente" if "ausent" in est else "presente")
+        lista.append({"nombre": nom, "cargo": _cargo_valido(str(p.get("cargo") or "")),
+                      "nota": str(p.get("nota") or "")[:80], "estado": est,
+                      "sustituye_a": str(p.get("sustituye_a") or "")[:120]})
+    return lista
+
+
+def solo_asistencia(nombre: str, datos: bytes, avance=None) -> list[dict]:
+    """Para actas que ya se habían cargado: lee el archivo en memoria y saca solo la asistencia."""
+    avance = avance or (lambda msg, p: None)
+    texto = extraer_texto(nombre, datos, avance)
+    avance("Leyendo la asistencia", 0.8)
+    return asistencia_de_texto(nombre, texto)
 
 
 # ---------- 3. Reclasificar acuerdos ya guardados ----------

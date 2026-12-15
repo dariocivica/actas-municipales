@@ -36,6 +36,11 @@ ESQUEMA = [
     """CREATE TABLE IF NOT EXISTS eventos (
         id TEXT PRIMARY KEY, momento REAL, tipo TEXT, detalle TEXT, dispositivo TEXT, sesion TEXT)""",
     "CREATE INDEX IF NOT EXISTS idx_eventos_momento ON eventos(momento)",
+    # Asistencia de regidurías, sindicaturas y alcaldía en cada sesión
+    """CREATE TABLE IF NOT EXISTS asistencia (
+        id TEXT PRIMARY KEY, acta_id TEXT, canton TEXT, fecha TEXT, sesion TEXT, nombre TEXT,
+        cargo TEXT, nota TEXT, estado TEXT, sustituye_a TEXT)""",
+    "CREATE INDEX IF NOT EXISTS idx_asistencia_acta ON asistencia(acta_id)",
 ]
 # Columnas agregadas en versiones posteriores (se crean solas si faltan)
 MIGRACIONES = ["ALTER TABLE acuerdos ADD COLUMN manual INTEGER DEFAULT 0",
@@ -101,7 +106,36 @@ def guardar_acta(archivo: str, resultado: dict, subido_por: str = "", huella: st
                                 titulo, texto, tema, subtema, votacion, firme)
                                 VALUES (:id, :acta_id, :canton, :prov, :fecha, :sesion, :numero, :titulo,
                                 :texto, :tema, :subtema, :votacion, :firme)"""), filas)
+    if resultado.get("asistencia"):
+        guardar_asistencia(acta_id, resultado["asistencia"], dict(canton=canton, fecha=resultado["fecha"],
+                                                                 sesion=resultado["sesion"]))
     return acta_id
+
+
+def guardar_asistencia(acta_id: str, personas: list[dict], acta: dict | None = None) -> int:
+    """Reemplaza la asistencia de un acta. «acta» trae canton, fecha y sesion (si no, se leen de la tabla)."""
+    with motor().begin() as con:
+        if acta is None:
+            f = con.execute(text("SELECT canton, fecha, sesion FROM actas WHERE id=:id"), dict(id=acta_id)).fetchone()
+            acta = dict(zip(["canton", "fecha", "sesion"], f)) if f else dict(canton="", fecha="", sesion="")
+        con.execute(text("DELETE FROM asistencia WHERE acta_id=:id"), dict(id=acta_id))
+        filas = [dict(id=uuid.uuid4().hex, acta_id=acta_id, canton=acta["canton"], fecha=acta["fecha"] or "",
+                      sesion=acta["sesion"] or "", nombre=p["nombre"], cargo=p["cargo"], nota=p.get("nota", ""),
+                      estado=p["estado"], sustituye_a=p.get("sustituye_a", ""))
+                 for p in personas if str(p.get("nombre") or "").strip()]
+        if filas:
+            con.execute(text("""INSERT INTO asistencia (id, acta_id, canton, fecha, sesion, nombre, cargo, nota,
+                                estado, sustituye_a) VALUES (:id, :acta_id, :canton, :fecha, :sesion, :nombre,
+                                :cargo, :nota, :estado, :sustituye_a)"""), filas)
+    return len(filas)
+
+
+def asistencia_df() -> pd.DataFrame:
+    with motor().connect() as con:
+        d = pd.read_sql_query(text("SELECT * FROM asistencia"), con)
+    for col in ("canton", "fecha", "sesion", "nombre", "cargo", "nota", "estado", "sustituye_a"):
+        d[col] = d[col].fillna("").astype(str)
+    return d
 
 
 def acuerdos_df() -> pd.DataFrame:
@@ -129,9 +163,9 @@ def acta_por_huella(huella: str):
     if not huella:
         return None
     with motor().connect() as con:
-        fila = con.execute(text("SELECT archivo, canton, creado, subido_por, estado FROM actas WHERE huella=:h"),
+        fila = con.execute(text("SELECT archivo, canton, creado, subido_por, estado, id FROM actas WHERE huella=:h"),
                            dict(h=huella)).fetchone()
-    return dict(zip(["archivo", "canton", "creado", "subido_por", "estado"], fila)) if fila else None
+    return dict(zip(["archivo", "canton", "creado", "subido_por", "estado", "id"], fila)) if fila else None
 
 
 def aprobar_acta(acta_id: str, usuario: str) -> None:
@@ -185,6 +219,7 @@ def reclasificar(cambios: list[tuple[str, str, str]]) -> None:
 def borrar_acta(acta_id: str) -> None:
     with motor().begin() as con:
         con.execute(text("DELETE FROM acuerdos WHERE acta_id=:id"), dict(id=acta_id))
+        con.execute(text("DELETE FROM asistencia WHERE acta_id=:id"), dict(id=acta_id))
         con.execute(text("DELETE FROM actas WHERE id=:id"), dict(id=acta_id))
 
 
