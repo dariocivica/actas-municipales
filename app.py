@@ -173,6 +173,19 @@ section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
 .st-key-chips_filtros [data-testid="stPopover"] button p {{ font-size: 14px; }}
 .st-key-chips_filtros [data-testid="stTextInputRootElement"] {{ border-radius: 999px; background: #fff; }}
 .st-key-chips_filtros input {{ border-radius: 999px; min-height: 36px; }}
+.cal-mes {{ overflow-x: auto; margin: 6px 0 4px; }}
+.cal-mes table {{ border-collapse: separate; border-spacing: 5px; width: 100%; min-width: 560px; }}
+.cal-mes th, .cal-mes td {{ border: 0 !important; }}
+.cal-mes th {{ color: {GRIS_TEXTO}; font-weight: 600; font-size: 13px; text-align: center; background: none !important; }}
+.cal-mes th.anio {{ color: {AZUL}; font-weight: 800; font-size: 15px; text-align: left; padding-right: 6px; width: 48px; }}
+.cal-mes td {{ height: 42px; border-radius: 8px; text-align: center; font-weight: 800; font-size: 15px; }}
+.cal-mes td.vacio {{ background: #F1F3F4; }}
+.cal-mes td.tot, .cal-mes th.tot {{ background: none; color: {AZUL}; font-weight: 800; padding-left: 8px; width: 56px; }}
+.cal-mes th.tot {{ color: {GRIS_TEXTO}; font-weight: 600; }}
+.cal-mes-ley {{ display: flex; align-items: center; gap: 4px; font-size: 12px; color: {GRIS_TEXTO}; flex-wrap: wrap; }}
+.cal-mes-ley i {{ display: inline-block; width: 16px; height: 16px; border-radius: 4px; vertical-align: -3px; }}
+.cal-mes-ley i.vacio {{ background: #F1F3F4; }}
+.cal-mes-ley .sep {{ margin-left: 14px; }}
 .cal-leyenda {{ display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: {GRIS_TEXTO}; margin: 2px 0 8px; }}
 .cal-leyenda i, .cal-cab i {{ display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 5px;
                              font-style: normal; font-weight: 800; font-size: 12px; margin-right: 6px; }}
@@ -354,6 +367,13 @@ section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
   .st-key-nav_movil a {{ flex-direction: column; gap: 0; padding: 4px 0; justify-content: center; }}
   .st-key-nav_movil a p {{ font-size: 11px !important; white-space: nowrap; }}
   .st-key-nav_movil a span {{ font-size: 22px; }}
+  .cal-mes table {{ min-width: 0; border-spacing: 2px; table-layout: fixed; }}
+  .cal-mes th, .cal-mes td {{ white-space: nowrap; overflow: visible; padding: 0 !important; word-break: keep-all;
+                             letter-spacing: -0.2px; }}
+  .cal-mes td {{ height: 30px; font-size: 11px; border-radius: 5px; }}
+  .cal-mes th {{ font-size: 10px; }}
+  .cal-mes th.anio {{ font-size: 11px; width: 32px; padding-right: 2px; }}
+  .cal-mes td.tot, .cal-mes th.tot {{ width: 30px; padding-left: 2px; font-size: 11px; }}
   .stTabs [data-baseweb="tab"] p {{ font-size: 14px; }}
   .stTabs [role="tablist"], .stTabs [data-baseweb="tab-list"] {{ flex-wrap: wrap !important; overflow: visible !important;
                                                                  row-gap: 2px; }}
@@ -770,6 +790,35 @@ MESES_LARGOS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", 
                 "octubre", "noviembre", "diciembre"]
 
 
+def calendario_meses(conteo: pd.Series):
+    """Calendario: años en filas, meses en columnas. Mientras más oscuro el cuadro, más acuerdos."""
+    conteo = conteo[conteo.index.str.match(r"^\d{4}-\d{2}$")]
+    if conteo.empty:
+        return
+    anios = list(range(int(min(conteo.index)[:4]), int(max(conteo.index)[:4]) + 1))
+    maximo = max(int(conteo.max()), 1)
+    escala = [("#9FD3CC", AZUL), ("#4A9C93", "#FFFFFF"), ("#2C6A8C", "#FFFFFF"), (AZUL, "#FFFFFF")]
+    cab = "".join(f"<th>{m}</th>" for m in MESES_ES) + '<th class="tot">Total</th>'
+    filas = ""
+    for a in anios:
+        celdas, total = "", 0
+        for i in range(1, 13):
+            k = f"{a}-{i:02d}"
+            v = int(conteo.get(k, 0))
+            total += v
+            if v:
+                bg, fg = escala[min(int((v / maximo) * 4), 3) if v < maximo else 3]
+                celdas += (f'<td style="background:{bg};color:{fg}" title="{MESES_LARGOS[i - 1]} {a}: '
+                           f'{v} acuerdo{"s" if v != 1 else ""}">{v}</td>')
+            else:
+                celdas += f'<td class="vacio" title="{MESES_LARGOS[i - 1]} {a}: sin actas cargadas"></td>'
+        filas += f'<tr><th class="anio">{a}</th>{celdas}<td class="tot">{total}</td></tr>'
+    leyenda = "".join(f'<span><i style="background:{bg}"></i></span>' for bg, _ in escala)
+    st.markdown(f'<div class="cal-mes"><table><tr><th></th>{cab}</tr>{filas}</table></div>'
+                f'<div class="cal-mes-ley"><span>Menos</span>{leyenda}<span>Más acuerdos</span>'
+                f'<span class="sep"><i class="vacio"></i> Sin actas cargadas</span></div>', unsafe_allow_html=True)
+
+
 def linea_tiempo(D, clave):
     """Acuerdos por mes: una frase que lo explica y barras de un solo color, con la opción de ver un tema."""
     m = D[D.fecha.str.match(r"^\d{4}-\d{2}", na=False)].assign(mes=lambda d: d.fecha.str[:7])
@@ -787,6 +836,7 @@ def linea_tiempo(D, clave):
         detalle = unir([f"{largo(k)} ({v} acuerdo{'s' if v != 1 else ''})" for k, v in conteo.items()])
         st.markdown(f'<div class="frase-mes">Por ahora hay actas de <b>{esc(detalle)}</b>. Cuando haya más meses, '
                     f'aquí verá cómo cambian los acuerdos en el tiempo.</div>', unsafe_allow_html=True)
+        calendario_meses(conteo)
         return
     temas_m = [t for t in m.tema.value_counts().index if t != tz.SIN_CLASIFICAR]
     tema_sel = "Todos los temas"
@@ -818,17 +868,7 @@ def linea_tiempo(D, clave):
         frase += (f" {vacios} mes{'es' if vacios != 1 else ''} del período no tiene{'n' if vacios != 1 else ''} "
                   f"acuerdos{' de este tema' if inicio else ''} cargados.")
     st.markdown(f'<div class="frase-mes">{frase}</div>', unsafe_allow_html=True)
-    t["Mes"] = t.mes.map(corto)
-    fig = px.bar(t, x="Mes", y="acuerdos", text=t.acuerdos.map(lambda v: str(v) if v else ""),
-                 color_discrete_sequence=[VERDE])
-    fig.update_traces(textposition="outside", cliponaxis=False, marker_cornerradius=5,
-                      textfont=dict(size=15, color=AZUL, family="Figtree, sans-serif"),
-                      hovertemplate="%{x}: %{y} acuerdos<extra></extra>")
-    fig.update_xaxes(type="category", title=None, tickangle=0 if len(meses) <= 12 else -45,
-                     tickfont=dict(size=14))
-    fig.update_yaxes(title=None, rangemode="tozero", showticklabels=False, showgrid=False)
-    fig.update_layout(height=320, bargap=0.35 if len(meses) > 3 else 0.6)
-    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key=f"grafico_{clave}")
+    calendario_meses(t.set_index("mes").acuerdos)
 
 
 def dona_temas(D):
