@@ -35,7 +35,12 @@ ESQUEMA = [
 ]
 # Columnas agregadas en versiones posteriores (se crean solas si faltan)
 MIGRACIONES = ["ALTER TABLE acuerdos ADD COLUMN manual INTEGER DEFAULT 0",
-               "ALTER TABLE actas ADD COLUMN subido_por TEXT"]
+               "ALTER TABLE actas ADD COLUMN subido_por TEXT",
+               # Revisión antes de publicar: las actas que ya existían quedan publicadas
+               "ALTER TABLE actas ADD COLUMN estado TEXT DEFAULT 'publicada'",
+               "ALTER TABLE actas ADD COLUMN huella TEXT",
+               "ALTER TABLE actas ADD COLUMN revisado_por TEXT",
+               "ALTER TABLE actas ADD COLUMN revisado_en REAL"]
 
 
 def _url() -> str:
@@ -69,17 +74,20 @@ def es_nube() -> bool:
     return not _url().startswith("sqlite")
 
 
-def guardar_acta(archivo: str, resultado: dict, subido_por: str = "") -> str:
+def guardar_acta(archivo: str, resultado: dict, subido_por: str = "", huella: str = "",
+                 estado: str = "borrador") -> str:
+    """Guarda el acta y sus acuerdos. Por defecto queda como borrador hasta que un Administrador la apruebe.
+    El archivo original NO se guarda: solo el texto de los acuerdos y una huella digital para detectar repetidas."""
     acta_id = uuid.uuid4().hex
     canton = resultado["canton"]
     prov = provincia_de(canton)
     with motor().begin() as con:
         con.execute(text("""INSERT INTO actas (id, archivo, canton, provincia, sesion, fecha, n_acuerdos, creado,
-                            subido_por)
-                            VALUES (:id, :archivo, :canton, :prov, :sesion, :fecha, :n, :creado, :por)"""),
+                            subido_por, estado, huella)
+                            VALUES (:id, :archivo, :canton, :prov, :sesion, :fecha, :n, :creado, :por, :est, :hue)"""),
                     dict(id=acta_id, archivo=archivo, canton=canton, prov=prov, sesion=resultado["sesion"],
                          fecha=resultado["fecha"], n=len(resultado["acuerdos"]), creado=time.time(),
-                         por=subido_por))
+                         por=subido_por, est=estado, hue=huella))
         filas = [dict(id=uuid.uuid4().hex, acta_id=acta_id, canton=canton, prov=prov, fecha=resultado["fecha"],
                       sesion=resultado["sesion"], numero=a["numero"], titulo=a["titulo"], texto=a["texto"],
                       tema=a["tema"], subtema=a["subtema"], votacion=a["votacion"], firme=int(a["firme"]))
@@ -104,7 +112,54 @@ def acuerdos_df() -> pd.DataFrame:
 
 def actas_df() -> pd.DataFrame:
     with motor().connect() as con:
-        return pd.read_sql_query(text("SELECT * FROM actas ORDER BY creado DESC"), con)
+        d = pd.read_sql_query(text("SELECT * FROM actas ORDER BY creado DESC"), con)
+    for col in ("estado", "huella", "subido_por", "revisado_por"):
+        if col not in d:
+            d[col] = None
+    d["estado"] = d["estado"].fillna("publicada")
+    return d
+
+
+def acta_por_huella(huella: str):
+    """Si ya existe un acta con exactamente el mismo archivo, devuelve sus datos."""
+    if not huella:
+        return None
+    with motor().connect() as con:
+        fila = con.execute(text("SELECT archivo, canton, creado, subido_por, estado FROM actas WHERE huella=:h"),
+                           dict(h=huella)).fetchone()
+    return dict(zip(["archivo", "canton", "creado", "subido_por", "estado"], fila)) if fila else None
+
+
+def aprobar_acta(acta_id: str, usuario: str) -> None:
+    with motor().begin() as con:
+        con.execute(text("UPDATE actas SET estado='publicada', revisado_por=:u, revisado_en=:t WHERE id=:id"),
+                    dict(u=usuario, t=time.time(), id=acta_id))
+
+
+def borrar_acuerdos(ids: list[str], acta_id: str) -> None:
+    """Quita acuerdos mal detectados y actualiza el conteo del acta."""
+    if not ids:
+        return
+    with motor().begin() as con:
+        con.execute(text("DELETE FROM acuerdos WHERE id=:id"), [dict(id=i) for i in ids])
+        n = con.execute(text("SELECT COUNT(*) FROM acuerdos WHERE acta_id=:a"), dict(a=acta_id)).scalar()
+        con.execute(text("UPDATE actas SET n_acuerdos=:n WHERE id=:a"), dict(n=n, a=acta_id))
+
+
+def cambiar_titulo(acuerdo_id: str, titulo: str) -> None:
+    with motor().begin() as con:
+        con.execute(text("UPDATE acuerdos SET titulo=:t WHERE id=:id"), dict(t=titulo, id=acuerdo_id))
+
+
+def espacio_usado():
+    """Tamaño aproximado de la base de datos en bytes (None si no se puede saber)."""
+    try:
+        if es_nube():
+            with motor().connect() as con:
+                return int(con.execute(text("SELECT pg_database_size(current_database())")).scalar())
+        return RUTA_SQLITE.stat().st_size
+    except Exception:
+        return None
 
 
 def cambiar_tema(acuerdo_id: str, tema: str, subtema: str) -> None:

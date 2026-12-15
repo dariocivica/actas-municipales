@@ -7,6 +7,8 @@ Ejecutar:  streamlit run app.py
 """
 import html
 import io
+import re
+from urllib.parse import quote
 import json
 import os
 from pathlib import Path
@@ -31,6 +33,7 @@ import consulta
 import extractor
 import ia
 import informe
+import tarjeta
 import tesauro as tz
 from cantones import CANTONES, PROVINCIAS, norm, provincia_de
 
@@ -225,7 +228,8 @@ def texto_tesauro() -> str:
 
 # ------------------------------------------------------------------ Datos (con aviso amable si falla)
 try:
-    df = almacen.acuerdos_df()
+    df_todos = almacen.acuerdos_df()
+    actas_todas = almacen.actas_df()
     terminos = tz.parsear(texto_tesauro())
     HAY_USUARIOS = not almacen.usuarios_df().empty
 except Exception as e:
@@ -237,8 +241,15 @@ except Exception as e:
     st.code(detalle, language=None)
     st.stop()
 
-df["anio"] = df["fecha"].fillna("").str[:4]
-orden_temas = df.tema.value_counts().index.tolist()
+# Al público solo se le muestran los acuerdos de actas aprobadas (publicadas)
+ESTADO_ACTA = dict(zip(actas_todas.id, actas_todas.estado))
+df_todos["estado"] = df_todos.acta_id.map(ESTADO_ACTA).fillna("publicada")
+df_todos["anio"] = df_todos["fecha"].fillna("").str[:4]
+df = df_todos[df_todos.estado == "publicada"].copy()
+PENDIENTES = actas_todas[actas_todas.estado == "borrador"]
+APP_URL = os.getenv("APP_URL", "https://acuerdosmunicipalescostarica.streamlit.app").rstrip("/")
+CANTON_URL = st.query_params.get("canton", "")
+orden_temas = df_todos.tema.value_counts().index.tolist()
 COLOR_TEMA = {t: PALETA[i % len(PALETA)] for i, t in enumerate([t for t in orden_temas if t != tz.SIN_CLASIFICAR])}
 COLOR_TEMA[tz.SIN_CLASIFICAR] = SIN_COLOR
 
@@ -523,17 +534,92 @@ def bienvenida():
              (AMARILLO, "En **Cargar actas**, suba los PDF o Word de las actas."),
              (NARANJA, "Vuelva aquí: verá el resumen, el mapa y el perfil de cada cantón.")]
     for i, (c, t) in enumerate(pasos, 1):
-        st.markdown(f'<div class="paso"><div class="n" style="background:{c}">{i}</div><div>{t}</div></div>',
+        t_html = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", t)
+        st.markdown(f'<div class="paso"><div class="n" style="background:{c}">{i}</div><div>{t_html}</div></div>',
                     unsafe_allow_html=True)
 
 
+def bloque_compartir(canton: str, P: pd.DataFrame, clave: str):
+    """Imagen para historias de redes sociales y enlace directo al cantón."""
+    validos = P[P.tema != tz.SIN_CLASIFICAR]
+    temas_top = list(validos.tema.value_counts().head(5).items())
+    con_fecha = P.fecha[P.fecha.str.match(r"^\d{4}", na=False)]
+    if anio != "Todos":
+        periodo = f"Año {anio}"
+    elif len(con_fecha):
+        a1, a2 = con_fecha.min()[:4], con_fecha.max()[:4]
+        periodo = a1 if a1 == a2 else f"{a1}–{a2}"
+    else:
+        periodo = "Actas publicadas"
+    enlace = f"{APP_URL}/?canton={quote(canton)}"
+    with st.container(border=True):
+        st.markdown("#### Compartir en redes sociales")
+        c1, c2 = st.columns([3, 2], gap="large")
+        with c1:
+            st.caption("Imagen vertical para historias de Instagram, Facebook o WhatsApp, con el logo de Cívica.")
+            clave_img = f"historia_{clave}_{canton}_{anio}"
+            if st.button("Crear imagen para historias", key=f"btn_{clave_img}", icon=":material/photo_camera:"):
+                st.session_state[clave_img] = tarjeta.generar(
+                    canton, provincia_de(canton), len(P), P[["sesion", "acta_id"]].drop_duplicates().shape[0],
+                    round(100 * P.firme.mean()) if len(P) else 0, temas_top, periodo, APP_URL)
+            if st.session_state.get(clave_img):
+                st.download_button("Descargar imagen", st.session_state[clave_img], f"Historia {canton}.png",
+                                   "image/png", type="primary", icon=":material/download:", key=f"dl_{clave_img}")
+            st.caption("Enlace directo a este cantón:")
+            st.code(enlace, language=None)
+        with c2:
+            if st.session_state.get(f"historia_{clave}_{canton}_{anio}"):
+                st.image(st.session_state[f"historia_{clave}_{canton}_{anio}"], width=220)
+
+
 # ------------------------------------------------------------------ Pestañas
-tabs = st.tabs([":material/space_dashboard: Resumen", ":material/map: Mapa", ":material/location_on: Perfil del cantón",
-                ":material/compare_arrows: Comparar", ":material/forum: Pregúntele a las actas",
-                ":material/list_alt: Acuerdos", ":material/dataset: Datos abiertos", ":material/settings: Administrar"])
+tabs = st.tabs([":material/home: Inicio", ":material/space_dashboard: Resumen", ":material/map: Mapa",
+                ":material/location_on: Perfil del cantón", ":material/compare_arrows: Comparar",
+                ":material/forum: Pregúntele a las actas", ":material/list_alt: Acuerdos",
+                ":material/dataset: Datos abiertos", ":material/info: Acerca de", ":material/settings: Administrar"])
+
+# ---------- Inicio
+with tabs[0]:
+    st.markdown("## ¿Qué decide el concejo municipal de su cantón?")
+    st.write("Escriba el nombre de su cantón para ver qué temas trata su municipalidad.")
+    opciones_c = sorted(CANTONES, key=norm)
+    idx = opciones_c.index(CANTON_URL) if CANTON_URL in opciones_c else None
+    buscado = st.selectbox("Su cantón", opciones_c, index=idx, placeholder="Escriba aquí, por ejemplo: Cartago",
+                           label_visibility="collapsed", key="canton_inicio")
+    if buscado and buscado != CANTON_URL:
+        st.query_params["canton"] = buscado  # la dirección del navegador queda lista para compartir
+    if buscado:
+        P0 = df[df.canton == buscado]
+        if P0.empty:
+            st.info(f"Todavía no hay actas publicadas de **{buscado}**. Pronto iremos sumando más cantones.",
+                    icon=":material/hourglass_empty:")
+        else:
+            ultima0 = P0.fecha[P0.fecha != ""].max() if (P0.fecha != "").any() else "—"
+            st.markdown(f'<div class="perfil"><h2>{esc(buscado)}</h2><div class="prov">Provincia de '
+                        f'{esc(provincia_de(buscado))}</div></div>', unsafe_allow_html=True)
+            tarjetas([("📄", len(P0), "acuerdos", AZUL),
+                      ("🗓️", P0[["sesion", "acta_id"]].drop_duplicates().shape[0], "sesiones", VERDE),
+                      ("🕒", ultima0, "última sesión", AMARILLO)])
+            with st.container(border=True):
+                st.markdown("#### Sus temas principales")
+                st.plotly_chart(barras_temas(P0, alto_min=220), width="stretch",
+                                config={"displayModeBar": False}, key="grafico_inicio")
+            st.caption("Para ver la comparación con el resto del país, la evolución y descargar el informe en PDF, "
+                       "abra la pestaña **Perfil del cantón**.")
+            bloque_compartir(buscado, P0, "inicio")
+    st.markdown("#### También puede")
+    puertas = [("🗺️", "Ver el mapa", "Descubra en qué cantones se decide sobre cada tema.", "Mapa", VERDE),
+               ("💬", "Preguntar a las actas", "Escriba una pregunta y la IA responde citando los acuerdos.",
+                "Pregúntele a las actas", AMARILLO),
+               ("📂", "Descargar los datos", "Toda la información, libre para investigar y verificar.",
+                "Datos abiertos", NARANJA)]
+    st.markdown('<div class="kpis">' + "".join(
+        f'<div class="kpi"><div class="ico" style="background:{c}22;color:{c}">{i}</div>'
+        f'<b class="txt">{esc(t)}</b><span>{esc(d)}<br><i>Pestaña «{esc(p)}»</i></span></div>'
+        for i, t, d, p, c in puertas) + '</div>', unsafe_allow_html=True)
 
 # ---------- Resumen
-with tabs[0]:
+with tabs[1]:
     if df.empty:
         bienvenida()
     else:
@@ -571,7 +657,7 @@ with tabs[0]:
             analisis_ia(A, alcance_txt, f"ia_resumen_{alcance_txt}")
 
 # ---------- Mapa
-with tabs[1]:
+with tabs[2]:
     if df.empty:
         st.info("El mapa aparece cuando haya acuerdos cargados.")
     else:
@@ -596,12 +682,12 @@ with tabs[1]:
             st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key="grafico_4")
 
 # ---------- Perfil del cantón
-with tabs[2]:
+with tabs[3]:
     if df.empty:
         st.info("El perfil aparece cuando haya acuerdos cargados.")
     else:
         lista_c = df.canton.value_counts().index.tolist()
-        defecto = cant if cant in lista_c else lista_c[0]
+        defecto = cant if cant in lista_c else (CANTON_URL if CANTON_URL in lista_c else lista_c[0])
         elegido = st.selectbox("Escoja un cantón", sorted(lista_c, key=norm), index=sorted(lista_c, key=norm).index(defecto))
         P = df[df.canton == elegido]
         if anio != "Todos":
@@ -634,6 +720,7 @@ with tabs[2]:
                 ci2.download_button("Descargar PDF", st.session_state[clave_inf],
                                     f"Informe acuerdos {elegido}.pdf", "application/pdf", type="primary",
                                     width="stretch", icon=":material/download:", key=f"dl_{clave_inf}")
+            bloque_compartir(elegido, P, "perfil")
         if not P.empty:
             c1, c2 = st.columns(2, gap="large")
             with c1:
@@ -674,7 +761,7 @@ with tabs[2]:
                         "Enfócate en las prioridades del cantón y en qué lo distingue. ")
 
 # ---------- Comparar
-with tabs[3]:
+with tabs[4]:
     if df.canton.nunique() < 2 if not df.empty else True:
         st.info("Para comparar se necesitan acuerdos de al menos dos cantones.")
     else:
@@ -713,7 +800,7 @@ with tabs[3]:
                         "Compara los cantones: semejanzas, diferencias y prioridades de cada uno. ")
 
 # ---------- Acuerdos (tabla)
-with tabs[5]:
+with tabs[6]:
     if df.empty:
         st.info("Todavía no hay acuerdos.")
     else:
@@ -762,7 +849,7 @@ EJEMPLOS = ["¿Qué ha decidido el concejo sobre recolección de basura?",
             "¿Qué acuerdos sobre caminos se tomaron en 2026?",
             "¿Qué becas o ayudas se han aprobado?"]
 
-with tabs[4]:
+with tabs[5]:
     st.markdown("### Pregúntele a las actas")
     st.caption("Escriba una pregunta en sus palabras. La IA busca entre los acuerdos cargados y responde citando "
                "cada acuerdo, para que pueda verificarlo. Si nombra un cantón, un año o un tema, la búsqueda se "
@@ -833,20 +920,21 @@ DICCIONARIO = pd.DataFrame([
     ("id", "Identificador único del acuerdo"),
 ], columns=["Columna", "Descripción"])
 
-with tabs[6]:
+with tabs[7]:
     st.markdown("### Datos abiertos")
     st.write("Toda la información de esta plataforma se puede descargar libremente para investigar, verificar o "
              "construir otras herramientas. Los datos se actualizan cada vez que se cargan actas nuevas.")
     if df.empty:
         st.info("Todavía no hay datos para descargar.")
     else:
-        actas_pub = almacen.actas_df()
+        actas_pub = actas_todas[actas_todas.estado == "publicada"].drop(
+            columns=["huella", "subido_por", "revisado_por", "revisado_en", "estado"], errors="ignore")
         ultima = pd.to_datetime(actas_pub.creado.max(), unit="s").strftime("%Y-%m-%d") if len(actas_pub) else "—"
         tarjetas([("📄", f"{len(df):,}".replace(",", "."), "acuerdos", AZUL),
                   ("🗂️", len(actas_pub), "actas procesadas", VERDE),
                   ("📍", df.canton.nunique(), "cantones", AMARILLO),
                   ("🔄", ultima, "última actualización", NARANJA)])
-        publico = df.drop(columns=["anio"], errors="ignore")
+        publico = df.drop(columns=["anio", "estado"], errors="ignore")
         cols_orden = [c for c in ["id", "acta_id", "canton", "provincia", "fecha", "sesion", "numero", "titulo",
                                   "texto", "tema", "subtema", "votacion", "firme", "manual"] if c in publico]
         publico = publico[cols_orden].sort_values(["fecha", "canton"], ascending=[False, True])
@@ -886,16 +974,90 @@ with tabs[6]:
                        "municipales. Pueden contener errores: verifique con el acta original.")
 
 
+# ---------- Acerca de
+with tabs[8]:
+    st.markdown("## Acerca de esta plataforma")
+    c1, c2 = st.columns([3, 2], gap="large")
+    with c1:
+        st.write("**Acuerdos municipales de Costa Rica** es una herramienta de **Cívica** para que cualquier persona "
+                 "pueda conocer qué deciden los concejos municipales, sobre qué temas y dónde, sin tener que leer "
+                 "cientos de páginas de actas.")
+        st.markdown("#### ¿Cómo funciona?")
+        for i, (c, t) in enumerate([
+                (AZUL, "**Se reúnen las actas** de las sesiones de los concejos municipales."),
+                (VERDE, "**La inteligencia artificial las lee** y encuentra cada acuerdo: su número, un resumen, "
+                        "la votación y si quedó en firme."),
+                (AMARILLO, "**Cada acuerdo se clasifica** con el tesauro de Cívica, una lista de temas y palabras clave."),
+                (NARANJA, "**Una persona del equipo revisa y aprueba** cada acta antes de publicarla.")], 1):
+            t_html = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", t)
+            st.markdown(f'<div class="paso"><div class="n" style="background:{c}">{i}</div><div>{t_html}</div></div>',
+                        unsafe_allow_html=True)
+        st.markdown("#### Limitaciones")
+        st.write("La IA puede omitir un acuerdo o clasificarlo en un tema que no corresponde, sobre todo en actas "
+                 "escaneadas o de mala calidad. Por eso cada acta pasa por revisión humana, y le recomendamos "
+                 "verificar con el acta original cualquier dato que vaya a usar públicamente.")
+    with c2:
+        with st.container(border=True):
+            st.markdown("#### En cifras")
+            st.write(f"**{len(df):,}** acuerdos publicados".replace(",", "."))
+            st.write(f"**{df.canton.nunique()}** cantones con información")
+            st.write(f"**{len(terminos)}** subtemas en el tesauro")
+        with st.container(border=True):
+            st.markdown("#### Contacto")
+            st.write("¿Encontró un error o quiere sumar las actas de su cantón? Escríbanos.")
+            st.link_button("Visitar civicacr.com", "https://civicacr.com", icon=":material/open_in_new:")
+
+    st.markdown("### El tesauro: ¿cómo se clasifican los acuerdos?")
+    st.write("Un tesauro es una lista ordenada de temas. Cada tema se divide en subtemas, y cada subtema tiene "
+             "palabras clave que ayudan a la IA a reconocerlo. Así, un acuerdo sobre «bacheo» o «lastre» queda en "
+             "*Infraestructura vial › Caminos y calles*. Los acuerdos que no encajan en ningún tema quedan como "
+             "«Sin clasificar», y eso nos ayuda a mejorar el tesauro.")
+    grupos_t = {}
+    for t in terminos:
+        grupos_t.setdefault(t.tema, []).append(t)
+    conteo_t = df.tema.value_counts()
+    conteo_s = df.groupby(["tema", "subtema"]).size()
+    cols_t = st.columns(2, gap="medium")
+    for k, (tema_t, subs) in enumerate(grupos_t.items()):
+        with cols_t[k % 2]:
+            with st.expander(f"{tema_t}  ·  {int(conteo_t.get(tema_t, 0))} acuerdos"):
+                st.markdown(f'<span class="pill" style="background:{color_tema(tema_t)}33;color:{AZUL}">'
+                            f'{esc(tema_t)}</span>', unsafe_allow_html=True)
+                for t in subs:
+                    n_s = int(conteo_s.get((tema_t, t.subtema), 0))
+                    st.markdown(f"**{t.subtema or '(general)'}** · {n_s} acuerdos  \n"
+                                f"<span style='color:{GRIS_TEXTO};font-size:14px'>Palabras clave: "
+                                f"{esc(', '.join(t.sinonimos) or '—')}</span>", unsafe_allow_html=True)
+
+
 # ---------- Administrar
 def seccion_cargar():
     st.write("PDF (con texto o escaneados), Word (.docx) o .txt. Si deja el cantón en automático, "
              "la IA lo toma del encabezado del acta.")
+    st.info("Las actas nuevas quedan **pendientes de aprobación**. Un Administrador las revisa en la pestaña "
+            "**Revisión** antes de que el público las vea. El archivo original no se guarda: solo el texto de los "
+            "acuerdos, así se ocupa muy poco espacio.", icon=":material/fact_check:")
     if not terminos:
         st.warning("Primero guarde su tesauro en la pestaña **Tesauro**.")
     canton_dado = st.selectbox("Cantón de estas actas", ["(detectar automáticamente)"] + CANTONES)
     archivos = st.file_uploader("Actas", type=["pdf", "docx", "txt"], accept_multiple_files=True)
+    publicar_ya = False
+    if puede("usuarios"):
+        publicar_ya = st.checkbox("Publicar de inmediato, sin pasar por revisión", value=False,
+                                  help="Solo para Administradores. Úselo cuando ya revisó el acta por otro medio.")
     if st.button("Procesar actas", type="primary", disabled=not archivos or not terminos, icon=":material/auto_awesome:"):
+        import hashlib
         for f in archivos:
+            datos_f = f.getvalue()
+            huella = hashlib.sha256(datos_f).hexdigest()
+            previa = almacen.acta_por_huella(huella)
+            if previa:
+                cuando = pd.to_datetime(previa["creado"], unit="s").strftime("%Y-%m-%d") if previa["creado"] else ""
+                st.warning(f"**{f.name}** ya se había cargado ({previa['canton']}, {cuando}"
+                           f"{', por ' + previa['subido_por'] if previa['subido_por'] else ''}). No se volvió a procesar.",
+                           icon=":material/content_copy:")
+                almacen.registrar(quien(), "Intentó cargar un acta repetida", f.name)
+                continue
             caja = st.status(f"{f.name}", expanded=False)
             barra = caja.progress(0.0)
 
@@ -903,15 +1065,23 @@ def seccion_cargar():
                 _caja.update(label=f"{_n} — {msg}")
                 _barra.progress(min(max(p, 0.0), 1.0))
             try:
-                res = extractor.procesar_acta(f.name, f.getvalue(), terminos,
+                res = extractor.procesar_acta(f.name, datos_f, terminos,
                                               "" if canton_dado.startswith("(") else canton_dado, avance)
-                almacen.guardar_acta(f.name, res, quien())
-                almacen.registrar(quien(), "Cargó acta", f"{f.name} · {res['canton']} · {len(res['acuerdos'])} acuerdos")
+                estado = "publicada" if publicar_ya else "borrador"
+                almacen.guardar_acta(f.name, res, quien(), huella, estado)
+                almacen.registrar(quien(), "Cargó acta", f"{f.name} · {res['canton']} · {len(res['acuerdos'])} acuerdos"
+                                  f" · {'publicada' if publicar_ya else 'pendiente de revisión'}")
+                aviso = ""
+                if res["fecha"] and not actas_todas[(actas_todas.canton == res["canton"]) &
+                                                     (actas_todas.fecha == res["fecha"])].empty:
+                    aviso = " ⚠️ Ya hay otra acta de este cantón con la misma fecha: revise si es repetida."
                 caja.update(label=f"✅ {f.name}: {len(res['acuerdos'])} acuerdos · {res['canton']} "
-                                  f"{('· ' + res['fecha']) if res['fecha'] else ''}", state="complete")
+                                  f"{('· ' + res['fecha']) if res['fecha'] else ''}"
+                                  f"{'' if publicar_ya else ' · pendiente de aprobación'}{aviso}",
+                            state="complete")
             except Exception as e:  # mostramos el error y seguimos con la siguiente acta
                 caja.update(label=f"❌ {f.name}: {e}", state="error")
-        st.success("Proceso terminado. Vea los resultados en **Resumen**.")
+        st.success("Proceso terminado." + ("" if publicar_ya else " Las actas quedaron en **Revisión**."))
 
 
 def seccion_actas():
@@ -922,8 +1092,9 @@ def seccion_actas():
     st.caption(f"{len(actas)} actas cargadas.")
     for _, a in actas.iterrows():
         c1, c2 = st.columns([6, 1])
-        por = f" · subida por {a.subido_por}" if "subido_por" in a and a.subido_por else ""
-        c1.markdown(f"**{a.archivo}**  \n{a.canton} · {a.sesion or 's. n.'} · {a.fecha or 's. f.'} · "
+        por = f" · subida por {a.subido_por}" if a.get("subido_por") else ""
+        estado = ("🟢 Publicada" if a.get("estado", "publicada") == "publicada" else "🟡 Pendiente de aprobación")
+        c1.markdown(f"**{a.archivo}** — {estado}  \n{a.canton} · {a.sesion or 's. n.'} · {a.fecha or 's. f.'} · "
                     f"{a.n_acuerdos} acuerdos{por}")
         if c2.button("Borrar", key=f"del_{a.id}", icon=":material/delete:"):
             almacen.borrar_acta(a.id)
@@ -959,7 +1130,7 @@ def seccion_reclasificar():
     st.write("Cuando cambie el tesauro, los acuerdos ya guardados no cambian solos. Aquí la IA los vuelve a "
              "clasificar con el tesauro **guardado**, usando el título y el texto que ya están en la base de "
              "datos (no vuelve a leer los PDF).")
-    if df.empty:
+    if df_todos.empty:
         st.info("Todavía no hay acuerdos guardados.")
         return
     if not terminos:
@@ -969,12 +1140,12 @@ def seccion_reclasificar():
     alcance = c1.radio("¿Qué acuerdos quiere reclasificar?",
                        ["Solo los «Sin clasificar»", "Los de un tema específico", "Todos"])
     if alcance == "Los de un tema específico":
-        tema_sel = c1.selectbox("Tema", sorted(df.tema.unique(), key=norm))
-        sel = df[df.tema == tema_sel]
+        tema_sel = c1.selectbox("Tema", sorted(df_todos.tema.unique(), key=norm))
+        sel = df_todos[df_todos.tema == tema_sel]
     elif alcance == "Todos":
-        sel = df
+        sel = df_todos
     else:
-        sel = df[df.tema == tz.SIN_CLASIFICAR]
+        sel = df_todos[df_todos.tema == tz.SIN_CLASIFICAR]
     respetar = c2.checkbox("Respetar los que corregí a mano", value=True,
                            help="Los acuerdos cuyo tema usted cambió en la tabla no se tocan.")
     if respetar:
@@ -1001,6 +1172,131 @@ def seccion_reclasificar():
                     hide_index=True, width="stretch")
         except ia.ErrorIA as e:
             st.error(str(e))
+
+
+def seccion_revision():
+    st.write("Actas cargadas que todavía **no ve el público**. Revise los acuerdos, corrija lo necesario y apruebe.")
+    if PENDIENTES.empty:
+        st.success("No hay actas pendientes de revisión.", icon=":material/task_alt:")
+        return
+    opciones_t = [tz.SIN_CLASIFICAR] + [t.etiqueta for t in terminos]
+    for a in PENDIENTES.itertuples():
+        ac = df_todos[df_todos.acta_id == a.id].sort_values("numero")
+        mismas = actas_todas[(actas_todas.id != a.id) & (actas_todas.canton == a.canton) &
+                             (actas_todas.fecha == a.fecha) & (a.fecha != "")]
+        titulo_exp = f"{a.canton} · {a.sesion or 's. n.'} · {a.fecha or 's. f.'} · {len(ac)} acuerdos"
+        with st.expander(("⚠️ " if len(mismas) else "") + titulo_exp, expanded=len(PENDIENTES) == 1):
+            subido = pd.to_datetime(a.creado, unit="s").strftime("%Y-%m-%d") if a.creado else ""
+            st.caption(f"Archivo: {a.archivo} · subido por {a.subido_por or '—'} el {subido}")
+            if len(mismas):
+                st.warning("Posible acta repetida: ya existe otra acta de este cantón con la misma fecha "
+                           f"({', '.join(mismas.archivo)}).", icon=":material/content_copy:")
+            tabla = ac[["id", "numero", "titulo", "tema", "subtema", "texto"]].copy()
+            tabla["clasificacion"] = [tz.SIN_CLASIFICAR if r.tema == tz.SIN_CLASIFICAR else
+                                      (f"{r.tema} > {r.subtema}" if r.subtema else r.tema) for r in tabla.itertuples()]
+            tabla["quitar"] = False
+            ops = opciones_t + [o for o in tabla.clasificacion.unique() if o not in opciones_t]
+            ed = st.data_editor(
+                tabla[["id", "quitar", "numero", "titulo", "clasificacion", "texto"]], hide_index=True,
+                width="stretch", key=f"rev_{a.id}", disabled=["id", "numero", "texto"],
+                column_config={"id": None, "quitar": st.column_config.CheckboxColumn("Quitar", help="No es un acuerdo"),
+                               "numero": "N.º", "titulo": st.column_config.TextColumn("Acuerdo", width="large"),
+                               "clasificacion": st.column_config.SelectboxColumn("Tema > Subtema", options=ops),
+                               "texto": st.column_config.TextColumn("Texto", width="large")})
+            b1, b2, b3 = st.columns(3)
+            aprobar = b1.button("Aprobar y publicar", key=f"apr_{a.id}", type="primary", width="stretch",
+                                icon=":material/check_circle:")
+            guardar = b2.button("Guardar cambios", key=f"gua_{a.id}", width="stretch", icon=":material/save:")
+            rechazar = b3.button("Rechazar y borrar", key=f"rec_{a.id}", width="stretch", icon=":material/delete:")
+            if aprobar or guardar:
+                orig = tabla.set_index("id")
+                quitar = ed[ed.quitar].id.tolist()
+                for r in ed[~ed.quitar].itertuples():
+                    if r.clasificacion != orig.at[r.id, "clasificacion"]:
+                        t_n, _, s_n = r.clasificacion.partition(" > ")
+                        almacen.cambiar_tema(r.id, t_n, s_n)
+                    if r.titulo != orig.at[r.id, "titulo"]:
+                        almacen.cambiar_titulo(r.id, r.titulo)
+                almacen.borrar_acuerdos(quitar, a.id)
+                if aprobar:
+                    almacen.aprobar_acta(a.id, quien())
+                    almacen.registrar(quien(), "Aprobó acta", f"{a.archivo} · {a.canton} · {len(ed) - len(quitar)} acuerdos")
+                else:
+                    almacen.registrar(quien(), "Editó acta en revisión", f"{a.archivo} · {len(quitar)} acuerdos quitados")
+                st.rerun()
+            if rechazar:
+                st.session_state[f"conf_rec_{a.id}"] = True
+            if st.session_state.get(f"conf_rec_{a.id}"):
+                st.error("¿Seguro? Se borrarán el acta y todos sus acuerdos.")
+                if st.button("Sí, borrar", key=f"si_rec_{a.id}"):
+                    almacen.borrar_acta(a.id)
+                    almacen.registrar(quien(), "Rechazó acta", f"{a.archivo} · {a.canton}")
+                    st.session_state.pop(f"conf_rec_{a.id}", None)
+                    st.rerun()
+
+
+def seccion_calidad():
+    st.write("Indicadores para cuidar la calidad de la información y saber qué conviene revisar o mejorar.")
+    if df_todos.empty:
+        st.info("Todavía no hay datos.")
+        return
+    total = len(df_todos)
+    sin = int((df_todos.tema == tz.SIN_CLASIFICAR).sum())
+    sin_fecha = int((df_todos.fecha.fillna("") == "").sum())
+    manual = int(df_todos.manual.sum()) if "manual" in df_todos else 0
+    pocas = actas_todas[actas_todas.n_acuerdos <= 1]
+    tarjetas([("🏷️", f"{round(100 * sin / total)}%", f"sin clasificar ({sin} acuerdos)", NARANJA),
+              ("📭", len(pocas), "actas con 0 o 1 acuerdo", AMARILLO),
+              ("🟡", len(PENDIENTES), "actas pendientes de revisión", AZUL),
+              ("✍️", manual, "temas corregidos a mano", VERDE)])
+
+    espacio = almacen.espacio_usado()
+    with st.container(border=True):
+        st.markdown("#### Espacio usado")
+        if espacio:
+            mb = espacio / 1024 / 1024
+            st.progress(min(mb / 500, 1.0), text=f"{mb:.1f} MB de 500 MB del plan gratuito de Supabase")
+        st.caption("Los PDF no se guardan: solo el texto de los acuerdos y una huella digital de cada archivo para "
+                   "detectar repetidos. Como referencia, mil acuerdos ocupan alrededor de 1 o 2 MB.")
+
+    c1, c2 = st.columns(2, gap="large")
+    with c1:
+        with st.container(border=True):
+            st.markdown("#### Cantones: última acta cargada")
+            ult = actas_todas[actas_todas.fecha.fillna("") != ""].groupby("canton").fecha.max().reset_index()
+            if not ult.empty:
+                hoy = pd.Timestamp.now(tz="America/Costa_Rica").tz_localize(None)
+                ult["días"] = (hoy - pd.to_datetime(ult.fecha, errors="coerce")).dt.days
+                ult["estado"] = ult["días"].map(lambda d: "🔴 Desactualizado" if d > 120 else
+                                                ("🟡 Revisar" if d > 60 else "🟢 Al día"))
+                st.dataframe(ult.sort_values("días", ascending=False), hide_index=True, width="stretch",
+                             column_config={"canton": "Cantón", "fecha": "Última sesión", "días": "Días"})
+            faltan_c = len(CANTONES) - df_todos.canton.nunique()
+            st.caption(f"Faltan {faltan_c} de {len(CANTONES)} cantones por incorporar.")
+    with c2:
+        with st.container(border=True):
+            st.markdown("#### Actas que conviene revisar")
+            rev = actas_todas.assign(
+                motivo=[("Sin acuerdos detectados" if r.n_acuerdos == 0 else
+                         "Solo 1 acuerdo" if r.n_acuerdos == 1 else
+                         "Sin fecha" if not r.fecha else "Sin sesión" if not r.sesion else "")
+                        for r in actas_todas.itertuples()])
+            rev = rev[rev.motivo != ""]
+            if rev.empty:
+                st.success("Todo en orden.", icon=":material/task_alt:")
+            else:
+                st.dataframe(rev[["archivo", "canton", "motivo"]], hide_index=True, width="stretch",
+                             column_config={"archivo": "Archivo", "canton": "Cantón", "motivo": "Motivo"})
+    with st.container(border=True):
+        st.markdown("#### Uso del tesauro")
+        usados = df_todos.groupby(["tema", "subtema"]).size()
+        sin_uso = [t.etiqueta for t in terminos if int(usados.get((t.tema, t.subtema), 0)) == 0]
+        st.write(f"**{len(terminos) - len(sin_uso)}** de **{len(terminos)}** subtemas tienen al menos un acuerdo.")
+        if sin_uso:
+            st.caption("Subtemas sin acuerdos todavía: " + "; ".join(sin_uso))
+        if sin:
+            st.caption("Revise los acuerdos «Sin clasificar» en la pestaña **Acuerdos** (filtre por ese tema): "
+                       "le dirán qué temas o palabras clave faltan en el tesauro.")
 
 
 def seccion_usuarios():
@@ -1107,7 +1403,7 @@ def seccion_bitacora():
                                 "detalle": st.column_config.TextColumn("Detalle", width="large")})
 
 
-with tabs[7]:
+with tabs[9]:
     if not (puede("editar") or puede("usuarios")):
         st.markdown("### Administración")
         u = usuario_actual()
@@ -1118,23 +1414,16 @@ with tabs[7]:
             st.info("Inicie sesión con su **usuario y contraseña** en la barra lateral (a la izquierda) para cargar "
                     "actas, editar el tesauro y administrar la plataforma.", icon=":material/lock:")
     else:
-        nombres = ["Cargar actas", "Actas cargadas", "Tesauro", "Reclasificar"]
+        secciones = [("Cargar actas", seccion_cargar), ("Actas cargadas", seccion_actas)]
         if puede("usuarios"):
-            nombres += ["Usuarios", "Bitácora"]
-        sub = st.tabs(nombres)
-        with sub[0]:
-            seccion_cargar()
-        with sub[1]:
-            seccion_actas()
-        with sub[2]:
-            seccion_tesauro()
-        with sub[3]:
-            seccion_reclasificar()
+            secciones.append((f"Revisión ({len(PENDIENTES)})" if len(PENDIENTES) else "Revisión", seccion_revision))
+        secciones += [("Calidad", seccion_calidad), ("Tesauro", seccion_tesauro), ("Reclasificar", seccion_reclasificar)]
         if puede("usuarios"):
-            with sub[4]:
-                seccion_usuarios()
-            with sub[5]:
-                seccion_bitacora()
+            secciones += [("Usuarios", seccion_usuarios), ("Bitácora", seccion_bitacora)]
+        sub = st.tabs([n for n, _ in secciones])
+        for pestana, (_, funcion) in zip(sub, secciones):
+            with pestana:
+                funcion()
 
 st.markdown('<div class="pie">Una herramienta de <b>Cívica</b> · civicacr.com · Los acuerdos se extraen con IA: '
             'verifique la información con el acta original.</div>', unsafe_allow_html=True)

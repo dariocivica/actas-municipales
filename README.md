@@ -128,6 +128,25 @@ Las personas sin usuario solo consultan: tablero, mapa, perfiles, informes PDF, 
 
 Las contraseñas se guardan cifradas (PBKDF2) y cada acción importante queda registrada en la **bitácora**.
 
+## Revisión antes de publicar
+
+Las actas nuevas quedan **pendientes de aprobación** y el público no las ve. Un Administrador las revisa en **Administrar > Revisión**: corrige temas o títulos, quita lo que no es un acuerdo y aprueba o rechaza el acta. Si el archivo ya se había cargado (misma huella digital), no se vuelve a procesar. Si ya existe otra acta del mismo cantón con la misma fecha, aparece un aviso de posible repetida.
+
+**Los archivos originales no se guardan**: solo el texto de los acuerdos y una huella digital (SHA-256) de cada archivo. Así se ocupa muy poco espacio.
+
+## Panel de calidad
+
+En **Administrar > Calidad** se ven:
+- El porcentaje de acuerdos sin clasificar.
+- Las actas con pocos acuerdos o sin fecha.
+- Los cantones desactualizados.
+- El uso del tesauro.
+- El espacio usado en la base de datos.
+
+## Despertador automático
+
+El archivo `.github/workflows/despertador.yml` le indica a GitHub que abra la plataforma cada 8 horas con `scripts/despertar.py`. Así Streamlit no la pone a dormir y Supabase ve actividad en la base de datos. GitHub Actions es gratis en repositorios públicos.
+
 ## Funciones para el público
 
 - **Informe del cantón (PDF):** en *Perfil del cantón*, el botón *Preparar informe PDF* genera un informe con el diseño de Cívica.
@@ -144,6 +163,8 @@ La aplicación usa la identidad de Cívica: los colores Azul Fresco, Verde Soste
 app.py          página web (Streamlit)
 informe.py      informe del cantón en PDF
 consulta.py     «Pregúntele a las actas»
+tarjeta.py      imagen para historias de redes sociales
+scripts/        despertador automático
 assets/         logo, marca y tipografía Figtree (licencia OFL)
 .streamlit/     tema de colores
 extractor.py    lectura de archivos, OCR y extracción de acuerdos
