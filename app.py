@@ -121,6 +121,15 @@ section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
 [data-testid="stVerticalBlockBorderWrapper"] {{ border-radius: 20px; }}
 .pie {{ color: {GRIS_TEXTO}; font-size: 13px; text-align: center; margin: 30px 0 10px; }}
 .hero .etiqueta {{ font-size: 14px; font-weight: 700; color: #C9DBE6; margin-bottom: 6px; }}
+.hero.con-cifras {{ min-height: 0; padding: 26px 34px 26px; }}
+.hero.con-cifras h1 {{ font-size: clamp(26px, 3vw, 38px); max-width: 34ch; margin-bottom: 18px; }}
+.hero.con-cifras svg {{ width: min(26%, 250px); opacity: .9; }}
+.cifras {{ display: flex; flex-wrap: wrap; row-gap: 12px; position: relative; z-index: 1; max-width: 76%; }}
+.cifra {{ padding: 0 24px; border-left: 1px solid rgba(255,255,255,.25); }}
+.cifra:first-child {{ padding-left: 0; border-left: 0; }}
+.cifra b {{ display: block; font-size: 28px; font-weight: 800; line-height: 1.1; color: #fff; }}
+.cifra b.txt {{ font-size: 20px; line-height: 1.4; }}
+.cifra span {{ font-size: 13px; color: #C9DBE6; }}
 .st-key-barra_superior {{ margin: -6px 0 6px; }}
 .st-key-barra_filtros {{ background: {AIRE}; border-radius: 20px; padding: 14px 18px 4px; margin: 0 0 18px; }}
 .filtros-titulo {{ font-weight: 800; font-size: 15px; margin-bottom: -6px; }}
@@ -155,6 +164,11 @@ section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
   .hero .chip {{ font-size: 12px; padding: 4px 10px; }}
   .hero svg {{ width: 55%; right: -20px; bottom: -10px; opacity: .25; }}
   .st-key-barra_filtros {{ padding: 12px 12px 2px; border-radius: 16px; }}
+  .hero.con-cifras {{ padding: 20px 18px; }}
+  .cifras {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: none; gap: 12px; }}
+  .cifra, .cifra:first-child {{ padding: 0; border: 0; }}
+  .cifra b {{ font-size: 22px; }}
+  .cifra b.txt {{ font-size: 16px; }}
   .guia-titulo {{ font-size: 24px; }}
   .guia-texto {{ font-size: 16px; min-height: 0; }}
   .solo-movil {{ display: block; background: {AIRE}; border-radius: 14px; padding: 10px 14px; font-size: 14px;
@@ -409,9 +423,16 @@ def titulo_ayuda(texto: str, ayuda: str, nivel: int = 4):
             st.markdown(ayuda)
 
 
-def cabecera(etiqueta: str, titulo: str, texto: str):
-    st.markdown(f'<div class="hero"><div class="etiqueta">{esc(etiqueta)}</div><h1>{esc(titulo)}</h1>'
-                f'<p>{esc(texto)}</p>{ARCOS}</div>', unsafe_allow_html=True)
+def cabecera(etiqueta: str, titulo: str, texto: str = "", cifras=None, lugar=None, compacta=False):
+    """Franja azul de cada sección. «cifras» es una lista de (valor, etiqueta) que se muestran en una fila."""
+    fila = ""
+    if cifras:
+        fila = '<div class="cifras">' + "".join(
+            f'<div class="cifra"><b class="{"txt" if isinstance(v, str) and len(v) > 8 else ""}">{esc(str(v))}</b>'
+            f'<span>{esc(e)}</span></div>' for v, e in cifras) + '</div>'
+    parrafo = f"<p>{esc(texto)}</p>" if texto else ""
+    (lugar or st).markdown(f'<div class="hero{" con-cifras" if cifras or compacta else ""}"><div class="etiqueta">{esc(etiqueta)}</div>'
+                           f'<h1>{esc(titulo)}</h1>{parrafo}{fila}{ARCOS}</div>', unsafe_allow_html=True)
 
 
 ICONOS_GUIA = {
@@ -751,20 +772,20 @@ def filtros_explorar():
 
 def pagina_explorar():
     barra_superior()
-    cabecera("Explorar", "¿Qué deciden los concejos municipales?",
-             "Vea sobre qué temas se toman acuerdos y en qué cantones. Use los filtros para acotar.")
+    titulo = "¿Qué deciden los concejos municipales en Costa Rica?"
     if df.empty:
+        cabecera("Explorar", titulo, compacta=True)
         bienvenida()
         return
+    franja = st.empty()  # la franja se llena después de filtrar, para mostrar las cifras de la vista
     A, alcance, prov, anio = filtros_explorar()
     sesiones = A[["canton", "sesion", "acta_id"]].drop_duplicates().shape[0]
     validos = A[A.tema != tz.SIN_CLASIFICAR]
-    tarjetas([
-        ("📄", f"{len(A):,}".replace(",", "."), "acuerdos", AZUL),
-        ("🗓️", sesiones, "sesiones analizadas", VERDE),
-        ("📍", A.canton.nunique(), "cantones con información", AMARILLO),
-        ("🏷️", validos.tema.mode().iat[0] if len(validos) else "—", "tema más frecuente", NARANJA),
-    ])
+    cabecera("Explorar" if alcance == "Todo el país" else f"Explorar · {alcance}", titulo, cifras=[
+        (f"{len(A):,}".replace(",", "."), "acuerdos"),
+        (sesiones, "sesiones analizadas"),
+        (validos.tema.mode().iat[0] if len(validos) else "—", "tema más frecuente"),
+    ], lugar=franja)
     if A.empty:
         st.info("No hay acuerdos con estos filtros. Pruebe quitando alguno.", icon=":material/filter_alt_off:")
         return
