@@ -15,14 +15,15 @@ def html_botones(png: bytes, canton: str, enlace: str) -> str:
     img = "data:image/png;base64," + base64.b64encode(png).decode()
     texto = f"¿Qué decide el concejo municipal de {canton}? Vea los acuerdos y temas en la plataforma de Cívica:"
     t, u = quote(texto), quote(enlace)
-    redes = [
-        ("WhatsApp", f"https://wa.me/?text={quote(texto + ' ' + enlace)}", "#25D366"),
-        ("Facebook", f"https://www.facebook.com/sharer/sharer.php?u={u}", "#1877F2"),
-        ("X", f"https://twitter.com/intent/tweet?text={t}&url={u}", "#111111"),
-        ("LinkedIn", f"https://www.linkedin.com/sharing/share-offsite/?url={u}", "#0A66C2"),
+    redes = [  # (sigla, nombre, enlace, color)
+        ("WA", "WhatsApp", f"https://wa.me/?text={quote(texto + ' ' + enlace)}", "#25D366"),
+        ("f", "Facebook", f"https://www.facebook.com/sharer/sharer.php?u={u}", "#1877F2"),
+        ("X", "X", f"https://twitter.com/intent/tweet?text={t}&url={u}", "#111111"),
+        ("in", "LinkedIn", f"https://www.linkedin.com/sharing/share-offsite/?url={u}", "#0A66C2"),
     ]
     enlaces = "".join(
-        f'<a class="red" href="{h}" target="_blank" rel="noopener" style="background:{c}">{n}</a>' for n, h, c in redes)
+        f'<a class="red" href="{h}" target="_blank" rel="noopener" style="background:{col}" title="Compartir en {n}" '
+        f'aria-label="Compartir en {n}">{sig}</a>' for sig, n, h, col in redes)
     datos = json.dumps({"img": img, "texto": texto, "enlace": enlace, "nombre": f"Historia {canton}.png",
                         "canton": canton}).replace("<", "\\u003c")  # que ningún texto pueda cerrar el <script>
     return f"""
@@ -30,21 +31,23 @@ def html_botones(png: bytes, canton: str, enlace: str) -> str:
 <style>
   body {{ margin: 0; font-family: Figtree, system-ui, sans-serif; color: {AZUL}; }}
   .fila {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}
-  .fila {{ gap: 6px; }}
-  button, .red {{ font: 600 14px Figtree, system-ui, sans-serif; border: 0; border-radius: 999px; padding: 0 13px;
-                 cursor: pointer; text-decoration: none; color: #fff; height: 36px; box-sizing: border-box;
-                 display: inline-flex; align-items: center; gap: 6px; line-height: 1; white-space: nowrap; }}
+  .fila {{ gap: 6px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }}
+  button, .red {{ font: 700 13px Figtree, system-ui, sans-serif; border: 0; border-radius: 50%; padding: 0;
+                 cursor: pointer; text-decoration: none; color: #fff; width: 36px; height: 36px; flex: none;
+                 box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;
+                 line-height: 1; white-space: nowrap; }}
   button:hover, .red:hover {{ filter: brightness(1.08); }}
   #instagram {{ background: linear-gradient(45deg, #F58529, #DD2A7B 50%, #8134AF); }}
   #compartir {{ background: {NARANJA}; }}
   #copiar {{ background: #F3F3F3; color: {AZUL}; }}
-  #msg {{ font-size: 13px; color: #5A7184; margin-top: 6px; min-height: 18px; line-height: 1.35; }}
+  #msg {{ font-size: 12px; color: #5A7184; margin-top: 4px; min-height: 16px; line-height: 1.3;
+          white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
 </style>
 <div class="fila">
-  <button id="instagram">Instagram</button>
+  <button id="instagram" title="Compartir en Instagram" aria-label="Compartir en Instagram">IG</button>
   {enlaces}
-  <button id="compartir">📤 Más…</button>
-  <button id="copiar">🔗 Enlace</button>
+  <button id="compartir" title="Más aplicaciones" aria-label="Más aplicaciones">⋯</button>
+  <button id="copiar" title="Copiar enlace" aria-label="Copiar enlace">🔗</button>
 </div>
 <div id="msg"></div>
 <script>

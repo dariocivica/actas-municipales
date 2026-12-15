@@ -307,8 +307,9 @@ section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
 .mapa-cerca svg.zoom {{ width: 100%; height: auto; display: block; }}
 .mapa-cerca svg.pais {{ position: absolute; right: 6px; bottom: 6px; width: 26%; height: auto;
                        background: rgba(255,255,255,.9); border-radius: 6px; padding: 2px; }}
+[class*="st-key-dl_hist_"] {{ margin-top: -14px; }}
 .comp-cab {{ display: flex; gap: 14px; align-items: center; margin-bottom: 4px; }}
-.comp-cab img {{ width: 52px; border-radius: 8px; box-shadow: 0 2px 10px rgba(11,57,84,.18); flex: none; }}
+.comp-cab img {{ width: 38px; border-radius: 8px; box-shadow: 0 2px 10px rgba(11,57,84,.18); flex: none; }}
 .comp-cab h4 {{ margin: 0 0 2px; padding: 0; font-size: 19px; }}
 .comp-cab p {{ margin: 0; color: {GRIS_TEXTO}; font-size: 14px; line-height: 1.4; }}
 .ficha .nota {{ color: {GRIS_TEXTO}; font-size: 12px; margin: 2px 0 0; }}
@@ -1447,10 +1448,9 @@ def bloque_compartir(canton: str, P: pd.DataFrame, clave: str, anio: str = "Todo
                           round(100 * P.firme.mean()) if len(P) else 0, temas_top, periodo, APP_URL)
     mini = base64.b64encode(imagen_miniatura(png)).decode()
     st.markdown(f'<div class="comp-cab"><img src="data:image/png;base64,{mini}" alt="Imagen para historias">'
-                '<div><h4>Compartir en redes</h4><p>Una imagen lista para historias, con el logo de Cívica. '
-                'Se comparte sin descargarla.</p></div></div>', unsafe_allow_html=True)
-    st.iframe(compartir.html_botones(png, canton, enlace),
-              height=104 if st.session_state.get("dispositivo") == "Teléfono" else 84)
+                '<div><h4>Compartir en redes</h4><p>Imagen para historias, sin descargarla.</p></div></div>',
+                unsafe_allow_html=True)
+    st.iframe(compartir.html_botones(png, canton, enlace), height=58)
     st.download_button("Descargar imagen", png, f"Historia {canton}.png", "image/png", type="tertiary",
                        icon=":material/download:", key=f"dl_hist_{clave}_{canton}_{anio}",
                        on_click=evento, args=("descarga_imagen", canton))
@@ -1830,9 +1830,9 @@ def pagina_canton():
                                f"{' · en firme' if r.firme else ''}")
 
         k1, k2 = st.columns([1.9, 1], gap="medium")
-        with k1, st.container(border=True, key="caja_compartir", height="stretch"):
+        with k1, st.container(border=True, key="caja_compartir"):
             bloque_compartir(elegido, P, "canton", anio)
-        with k2, st.container(border=True, key="caja_informe", height="stretch"):
+        with k2, st.container(border=True, key="caja_informe"):
             st.markdown("#### Informe y datos")
             st.caption("Un informe en PDF con el diseño de Cívica para imprimir o enviar.")
             con_lista = st.checkbox("Incluir la lista completa de acuerdos", value=False,
@@ -1888,11 +1888,6 @@ def pagina_canton():
                 st.download_button(f"Descargar paquete de {elegido}", st.session_state[clave_zip], f"Datos {elegido}.zip",
                                    "application/zip", type="primary", width="stretch", icon=":material/download:",
                                    key=f"dl_{clave_zip}")
-        titulo_ayuda("Resumen del cantón con IA",
-                     "La inteligencia artificial resume las prioridades del concejo de este cantón. Si lo genera antes "
-                     "de preparar el informe PDF, también se incluye en el informe.")
-        analisis_ia(P, f"cantón de {elegido}", f"ia_perfil_{elegido}_{anio}",
-                    "Enfócate en las prioridades del cantón y en qué lo distingue. ")
 
 
 LIMITE_PREGUNTAS = int(os.getenv("LIMITE_PREGUNTAS", "15"))  # por visita, para cuidar el plan gratuito de la IA
