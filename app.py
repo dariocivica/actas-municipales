@@ -1992,11 +1992,7 @@ def seccion_acerca():
 
 def pagina_datos():
     barra_superior()
-    actas_n = int((actas_todas.estado == "publicada").sum()) if len(actas_todas) else 0
-    ult = actas_todas[actas_todas.estado == "publicada"].creado.max() if actas_n else None
-    cabecera("Datos", "Datos abiertos", "Use, descargue y comparta la información libremente.", cifras=[
-        (f"{len(df):,}".replace(",", "."), "acuerdos"), (actas_n, "actas"), (df.canton.nunique(), "cantones"),
-        (fecha_palabras(pd.to_datetime(ult, unit="s").strftime("%Y-%m-%d")) if ult else "—", "actualizado")])
+    cabecera("Datos", "Datos abiertos", "Use, descargue y comparta la información libremente.")
     seccion_datos_abiertos()
 
 
