@@ -1049,7 +1049,9 @@ def seccion_cargar():
     if not terminos:
         st.warning("Primero guarde su tesauro en la pestaña **Tesauro**.")
     canton_dado = st.selectbox("Cantón de estas actas", ["(detectar automáticamente)"] + CANTONES)
-    archivos = st.file_uploader("Actas", type=["pdf", "docx", "txt"], accept_multiple_files=True)
+    # La clave cambia después de cada proceso: así los archivos subidos se descartan de la memoria
+    archivos = st.file_uploader("Actas", type=["pdf", "docx", "txt"], accept_multiple_files=True,
+                                key=f"subida_{st.session_state.get('subida_n', 0)}")
     publicar_ya = False
     if puede("usuarios"):
         publicar_ya = st.checkbox("Publicar de inmediato, sin pasar por revisión", value=False,
@@ -1090,7 +1092,9 @@ def seccion_cargar():
                             state="complete")
             except Exception as e:  # mostramos el error y seguimos con la siguiente acta
                 caja.update(label=f"❌ {f.name}: {e}", state="error")
-        st.success("Proceso terminado." + ("" if publicar_ya else " Las actas quedaron en **Revisión**."))
+        st.session_state.subida_n = st.session_state.get("subida_n", 0) + 1
+        st.success("Proceso terminado." + ("" if publicar_ya else " Las actas quedaron en **Revisión**.") +
+                   " Los archivos originales se descartaron: solo se guardaron los acuerdos.")
 
 
 def seccion_actas():
