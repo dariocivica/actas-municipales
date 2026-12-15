@@ -32,6 +32,10 @@ ESQUEMA = [
         activo INTEGER DEFAULT 1, creado REAL, ultimo_ingreso REAL)""",
     """CREATE TABLE IF NOT EXISTS bitacora (
         id TEXT PRIMARY KEY, momento REAL, usuario TEXT, accion TEXT, detalle TEXT)""",
+    # Visitas y uso público (sin datos personales: no se guarda IP ni nombre)
+    """CREATE TABLE IF NOT EXISTS eventos (
+        id TEXT PRIMARY KEY, momento REAL, tipo TEXT, detalle TEXT, dispositivo TEXT, sesion TEXT)""",
+    "CREATE INDEX IF NOT EXISTS idx_eventos_momento ON eventos(momento)",
 ]
 # Columnas agregadas en versiones posteriores (se crean solas si faltan)
 MIGRACIONES = ["ALTER TABLE acuerdos ADD COLUMN manual INTEGER DEFAULT 0",
@@ -281,3 +285,32 @@ def bitacora_df(limite: int = 500) -> pd.DataFrame:
     with motor().connect() as con:
         return pd.read_sql_query(text(f"SELECT momento, usuario, accion, detalle FROM bitacora "
                                       f"ORDER BY momento DESC LIMIT {int(limite)}"), con)
+
+
+# ---------- Visitas y uso ----------
+
+def registrar_evento(tipo: str, detalle: str = "", dispositivo: str = "", sesion: str = "") -> None:
+    """Anota una visita o una acción del público. Nunca detiene la aplicación si falla."""
+    try:
+        with motor().begin() as con:
+            con.execute(text("""INSERT INTO eventos (id, momento, tipo, detalle, dispositivo, sesion)
+                                VALUES (:i, :m, :t, :d, :dis, :s)"""),
+                        dict(i=uuid.uuid4().hex, m=time.time(), t=tipo, d=str(detalle)[:200],
+                             dis=dispositivo, s=sesion))
+    except Exception:
+        pass
+
+
+def total_visitas() -> int:
+    try:
+        with motor().connect() as con:
+            return int(con.execute(text("SELECT COUNT(*) FROM eventos WHERE tipo='visita'")).scalar() or 0)
+    except Exception:
+        return 0
+
+
+def eventos_df(dias: int = 365) -> pd.DataFrame:
+    desde = time.time() - dias * 86400
+    with motor().connect() as con:
+        return pd.read_sql_query(text("SELECT momento, tipo, detalle, dispositivo, sesion FROM eventos "
+                                      "WHERE momento >= :d"), con, params=dict(d=desde))

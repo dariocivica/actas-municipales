@@ -34,6 +34,7 @@ import extractor
 import ia
 import informe
 import tarjeta
+import compartir
 import tesauro as tz
 from cantones import CANTONES, PROVINCIAS, norm, provincia_de
 
@@ -250,6 +251,45 @@ PENDIENTES = actas_todas[actas_todas.estado == "borrador"]
 APP_URL = os.getenv("APP_URL", "https://acuerdosmunicipalescostarica.streamlit.app").rstrip("/")
 CANTON_URL = st.query_params.get("canton", "")
 orden_temas = df_todos.tema.value_counts().index.tolist()
+
+
+def _dispositivo() -> tuple[str, bool]:
+    """Tipo de dispositivo según el navegador, y si parece un robot (por ejemplo, el despertador)."""
+    try:
+        ua = st.context.headers.get("User-Agent", "") or ""
+    except Exception:
+        ua = ""
+    robot = any(x in ua for x in ("HeadlessChrome", "bot", "Bot", "crawler", "Spider", "python-requests"))
+    if "iPad" in ua or "Tablet" in ua:
+        return "Tableta", robot
+    if any(x in ua for x in ("Mobile", "Android", "iPhone")):
+        return "Teléfono", robot
+    return "Computadora", robot
+
+
+if "sesion_id" not in st.session_state:
+    import uuid as _uuid
+    st.session_state.sesion_id = _uuid.uuid4().hex
+    st.session_state.dispositivo, st.session_state.robot = _dispositivo()
+    if not st.session_state.robot:
+        almacen.registrar_evento("visita", f"enlace:{CANTON_URL}" if CANTON_URL else "",
+                                 st.session_state.dispositivo, st.session_state.sesion_id)
+
+
+def evento(tipo: str, detalle: str = "", una_vez: bool = False):
+    """Registra una acción del público (las de robots se ignoran)."""
+    if st.session_state.get("robot"):
+        return
+    clave = f"ev_{tipo}_{detalle}"
+    if una_vez and st.session_state.get(clave):
+        return
+    st.session_state[clave] = True
+    almacen.registrar_evento(tipo, detalle, st.session_state.get("dispositivo", ""), st.session_state.get("sesion_id", ""))
+
+
+@st.cache_data(ttl=300)
+def visitas_totales() -> int:
+    return almacen.total_visitas()
 COLOR_TEMA = {t: PALETA[i % len(PALETA)] for i, t in enumerate([t for t in orden_temas if t != tz.SIN_CLASIFICAR])}
 COLOR_TEMA[tz.SIN_CLASIFICAR] = SIN_COLOR
 
@@ -268,7 +308,9 @@ with st.sidebar:
     else:
         prov = st.selectbox("Provincia", ["Todas"] + [p for p in PROVINCIAS if p in set(df.provincia)])
         base_p = df if prov == "Todas" else df[df.provincia == prov]
-        cant = st.selectbox("Cantón", ["Todos"] + sorted(base_p.canton.unique(), key=norm))
+        opciones_cant = ["Todos"] + sorted(base_p.canton.unique(), key=norm)
+        cant = st.selectbox("Cantón", opciones_cant,
+                            index=opciones_cant.index(CANTON_URL) if CANTON_URL in opciones_cant else 0)
         tema = st.selectbox("Tema", ["Todos"] + sorted(df.tema.unique(), key=norm))
         anios = sorted([a for a in df.anio.unique() if a.isdigit()], reverse=True)
         anio = st.selectbox("Año", ["Todos"] + anios)
@@ -539,10 +581,15 @@ def bienvenida():
                     unsafe_allow_html=True)
 
 
+@st.cache_data(show_spinner=False, max_entries=200)
+def imagen_historia(canton, provincia, n, sesiones, pct, temas_top, periodo, url):
+    return tarjeta.generar(canton, provincia, n, sesiones, pct, list(temas_top), periodo, url)
+
+
 def bloque_compartir(canton: str, P: pd.DataFrame, clave: str):
-    """Imagen para historias de redes sociales y enlace directo al cantón."""
+    """Imagen para historias y botones para compartir directamente, sin descargar."""
     validos = P[P.tema != tz.SIN_CLASIFICAR]
-    temas_top = list(validos.tema.value_counts().head(5).items())
+    temas_top = tuple(validos.tema.value_counts().head(5).items())
     con_fecha = P.fecha[P.fecha.str.match(r"^\d{4}", na=False)]
     if anio != "Todos":
         periodo = f"Año {anio}"
@@ -552,74 +599,31 @@ def bloque_compartir(canton: str, P: pd.DataFrame, clave: str):
     else:
         periodo = "Actas publicadas"
     enlace = f"{APP_URL}/?canton={quote(canton)}"
+    png = imagen_historia(canton, provincia_de(canton), len(P), P[["sesion", "acta_id"]].drop_duplicates().shape[0],
+                          round(100 * P.firme.mean()) if len(P) else 0, temas_top, periodo, APP_URL)
     with st.container(border=True):
         st.markdown("#### Compartir en redes sociales")
-        c1, c2 = st.columns([3, 2], gap="large")
+        c1, c2 = st.columns([3, 1], gap="large")
         with c1:
-            st.caption("Imagen vertical para historias de Instagram, Facebook o WhatsApp, con el logo de Cívica.")
-            clave_img = f"historia_{clave}_{canton}_{anio}"
-            if st.button("Crear imagen para historias", key=f"btn_{clave_img}", icon=":material/photo_camera:"):
-                st.session_state[clave_img] = tarjeta.generar(
-                    canton, provincia_de(canton), len(P), P[["sesion", "acta_id"]].drop_duplicates().shape[0],
-                    round(100 * P.firme.mean()) if len(P) else 0, temas_top, periodo, APP_URL)
-            if st.session_state.get(clave_img):
-                st.download_button("Descargar imagen", st.session_state[clave_img], f"Historia {canton}.png",
-                                   "image/png", type="primary", icon=":material/download:", key=f"dl_{clave_img}")
-            st.caption("Enlace directo a este cantón:")
-            st.code(enlace, language=None)
+            st.caption("Comparta la imagen de este cantón directamente en sus redes, sin descargarla. En el teléfono, "
+                       "«Compartir imagen» abre una ventana con el botón para enviarla a Instagram, WhatsApp, "
+                       "Facebook u otra aplicación.")
+            st.iframe(compartir.html_botones(png, canton, enlace), height=150)
+            st.download_button("Descargar imagen", png, f"Historia {canton}.png", "image/png",
+                               icon=":material/download:", key=f"dl_hist_{clave}_{canton}_{anio}",
+                               on_click=evento, args=("descarga_imagen", canton))
         with c2:
-            if st.session_state.get(f"historia_{clave}_{canton}_{anio}"):
-                st.image(st.session_state[f"historia_{clave}_{canton}_{anio}"], width=220)
+            st.image(png, width=170)
 
 
 # ------------------------------------------------------------------ Pestañas
-tabs = st.tabs([":material/home: Inicio", ":material/space_dashboard: Resumen", ":material/map: Mapa",
+tabs = st.tabs([":material/space_dashboard: Resumen", ":material/map: Mapa",
                 ":material/location_on: Perfil del cantón", ":material/compare_arrows: Comparar",
                 ":material/forum: Pregúntele a las actas", ":material/list_alt: Acuerdos",
                 ":material/dataset: Datos abiertos", ":material/info: Acerca de", ":material/settings: Administrar"])
 
-# ---------- Inicio
-with tabs[0]:
-    st.markdown("## ¿Qué decide el concejo municipal de su cantón?")
-    st.write("Escriba el nombre de su cantón para ver qué temas trata su municipalidad.")
-    opciones_c = sorted(CANTONES, key=norm)
-    idx = opciones_c.index(CANTON_URL) if CANTON_URL in opciones_c else None
-    buscado = st.selectbox("Su cantón", opciones_c, index=idx, placeholder="Escriba aquí, por ejemplo: Cartago",
-                           label_visibility="collapsed", key="canton_inicio")
-    if buscado and buscado != CANTON_URL:
-        st.query_params["canton"] = buscado  # la dirección del navegador queda lista para compartir
-    if buscado:
-        P0 = df[df.canton == buscado]
-        if P0.empty:
-            st.info(f"Todavía no hay actas publicadas de **{buscado}**. Pronto iremos sumando más cantones.",
-                    icon=":material/hourglass_empty:")
-        else:
-            ultima0 = P0.fecha[P0.fecha != ""].max() if (P0.fecha != "").any() else "—"
-            st.markdown(f'<div class="perfil"><h2>{esc(buscado)}</h2><div class="prov">Provincia de '
-                        f'{esc(provincia_de(buscado))}</div></div>', unsafe_allow_html=True)
-            tarjetas([("📄", len(P0), "acuerdos", AZUL),
-                      ("🗓️", P0[["sesion", "acta_id"]].drop_duplicates().shape[0], "sesiones", VERDE),
-                      ("🕒", ultima0, "última sesión", AMARILLO)])
-            with st.container(border=True):
-                st.markdown("#### Sus temas principales")
-                st.plotly_chart(barras_temas(P0, alto_min=220), width="stretch",
-                                config={"displayModeBar": False}, key="grafico_inicio")
-            st.caption("Para ver la comparación con el resto del país, la evolución y descargar el informe en PDF, "
-                       "abra la pestaña **Perfil del cantón**.")
-            bloque_compartir(buscado, P0, "inicio")
-    st.markdown("#### También puede")
-    puertas = [("🗺️", "Ver el mapa", "Descubra en qué cantones se decide sobre cada tema.", "Mapa", VERDE),
-               ("💬", "Preguntar a las actas", "Escriba una pregunta y la IA responde citando los acuerdos.",
-                "Pregúntele a las actas", AMARILLO),
-               ("📂", "Descargar los datos", "Toda la información, libre para investigar y verificar.",
-                "Datos abiertos", NARANJA)]
-    st.markdown('<div class="kpis">' + "".join(
-        f'<div class="kpi"><div class="ico" style="background:{c}22;color:{c}">{i}</div>'
-        f'<b class="txt">{esc(t)}</b><span>{esc(d)}<br><i>Pestaña «{esc(p)}»</i></span></div>'
-        for i, t, d, p, c in puertas) + '</div>', unsafe_allow_html=True)
-
 # ---------- Resumen
-with tabs[1]:
+with tabs[0]:
     if df.empty:
         bienvenida()
     else:
@@ -657,7 +661,7 @@ with tabs[1]:
             analisis_ia(A, alcance_txt, f"ia_resumen_{alcance_txt}")
 
 # ---------- Mapa
-with tabs[2]:
+with tabs[1]:
     if df.empty:
         st.info("El mapa aparece cuando haya acuerdos cargados.")
     else:
@@ -682,7 +686,7 @@ with tabs[2]:
             st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key="grafico_4")
 
 # ---------- Perfil del cantón
-with tabs[3]:
+with tabs[2]:
     if df.empty:
         st.info("El perfil aparece cuando haya acuerdos cargados.")
     else:
@@ -690,6 +694,7 @@ with tabs[3]:
         defecto = cant if cant in lista_c else (CANTON_URL if CANTON_URL in lista_c else lista_c[0])
         elegido = st.selectbox("Escoja un cantón", sorted(lista_c, key=norm), index=sorted(lista_c, key=norm).index(defecto))
         P = df[df.canton == elegido]
+        evento("consulta_canton", elegido, una_vez=True)
         if anio != "Todos":
             P = P[P.anio == anio]
         resto = df[df.canton != elegido] if anio == "Todos" else df[(df.canton != elegido) & (df.anio == anio)]
@@ -711,6 +716,7 @@ with tabs[3]:
                                      help="Agrega al final cada acuerdo con su texto. El informe queda más largo.")
             clave_inf = f"pdf_{elegido}_{anio}_{con_lista}"
             if ci2.button("Preparar informe PDF", key=f"btn_{clave_inf}", width="stretch", icon=":material/picture_as_pdf:"):
+                evento("informe_pdf", elegido)
                 with st.spinner("Armando el informe…"):
                     st.session_state[clave_inf] = informe.generar(
                         elegido, provincia_de(elegido), P, resto,
@@ -761,7 +767,7 @@ with tabs[3]:
                         "Enfócate en las prioridades del cantón y en qué lo distingue. ")
 
 # ---------- Comparar
-with tabs[4]:
+with tabs[3]:
     if df.canton.nunique() < 2 if not df.empty else True:
         st.info("Para comparar se necesitan acuerdos de al menos dos cantones.")
     else:
@@ -800,7 +806,7 @@ with tabs[4]:
                         "Compara los cantones: semejanzas, diferencias y prioridades de cada uno. ")
 
 # ---------- Acuerdos (tabla)
-with tabs[6]:
+with tabs[5]:
     if df.empty:
         st.info("Todavía no hay acuerdos.")
     else:
@@ -849,7 +855,7 @@ EJEMPLOS = ["¿Qué ha decidido el concejo sobre recolección de basura?",
             "¿Qué acuerdos sobre caminos se tomaron en 2026?",
             "¿Qué becas o ayudas se han aprobado?"]
 
-with tabs[5]:
+with tabs[4]:
     st.markdown("### Pregúntele a las actas")
     st.caption("Escriba una pregunta en sus palabras. La IA busca entre los acuerdos cargados y responde citando "
                "cada acuerdo, para que pueda verificarlo. Si nombra un cantón, un año o un tema, la búsqueda se "
@@ -880,6 +886,7 @@ with tabs[5]:
                     try:
                         resp, usados, filtros = consulta.responder(A if solo_vista else df, pregunta)
                         st.session_state.preguntas_hechas = usadas + 1
+                        evento("pregunta", pregunta[:200])
                         hist.insert(0, {"p": pregunta, "r": resp, "fuentes": consulta.citados(resp, usados),
                                         "filtros": filtros, "n": len(usados)})
                     except ia.ErrorIA as e:
@@ -920,7 +927,7 @@ DICCIONARIO = pd.DataFrame([
     ("id", "Identificador único del acuerdo"),
 ], columns=["Columna", "Descripción"])
 
-with tabs[7]:
+with tabs[6]:
     st.markdown("### Datos abiertos")
     st.write("Toda la información de esta plataforma se puede descargar libremente para investigar, verificar o "
              "construir otras herramientas. Los datos se actualizan cada vez que se cargan actas nuevas.")
@@ -942,15 +949,16 @@ with tabs[7]:
             st.markdown("#### Descargas")
             d1, d2, d3 = st.columns(3)
             d1.download_button("Acuerdos · CSV", publico.to_csv(index=False).encode("utf-8-sig"),
-                               "acuerdos_municipales.csv", "text/csv", width="stretch", icon=":material/download:")
+                               "acuerdos_municipales.csv", "text/csv", width="stretch", icon=":material/download:",
+                               on_click=evento, args=("descarga_datos", "CSV"))
             xls_pub = io.BytesIO()
             publico.to_excel(xls_pub, index=False)
             d2.download_button("Acuerdos · Excel", xls_pub.getvalue(), "acuerdos_municipales.xlsx",
                                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                               width="stretch", icon=":material/table_view:")
+                               width="stretch", icon=":material/table_view:", on_click=evento, args=("descarga_datos", "Excel"))
             d3.download_button("Acuerdos · JSON", publico.to_json(orient="records", force_ascii=False, indent=1),
                                "acuerdos_municipales.json", "application/json", width="stretch",
-                               icon=":material/data_object:")
+                               icon=":material/data_object:", on_click=evento, args=("descarga_datos", "JSON"))
             e1, e2, e3 = st.columns(3)
             resumen_ct = df.groupby(["provincia", "canton", "tema"]).size().reset_index(name="acuerdos")
             e1.download_button("Resumen cantón × tema · CSV", resumen_ct.to_csv(index=False).encode("utf-8-sig"),
@@ -975,7 +983,7 @@ with tabs[7]:
 
 
 # ---------- Acerca de
-with tabs[8]:
+with tabs[7]:
     st.markdown("## Acerca de esta plataforma")
     c1, c2 = st.columns([3, 2], gap="large")
     with c1:
@@ -1002,6 +1010,7 @@ with tabs[8]:
             st.write(f"**{len(df):,}** acuerdos publicados".replace(",", "."))
             st.write(f"**{df.canton.nunique()}** cantones con información")
             st.write(f"**{len(terminos)}** subtemas en el tesauro")
+            st.write(f"**{visitas_totales():,}** visitas a la plataforma".replace(",", "."))
         with st.container(border=True):
             st.markdown("#### Contacto")
             st.write("¿Encontró un error o quiere sumar las actas de su cantón? Escríbanos.")
@@ -1299,6 +1308,61 @@ def seccion_calidad():
                        "le dirán qué temas o palabras clave faltan en el tesauro.")
 
 
+def seccion_visitas():
+    st.write("Cuántas personas visitan la plataforma y qué hacen. No se guardan datos personales (ni IP, ni nombre); "
+             "las visitas automáticas del despertador no se cuentan.")
+    dias = st.segmented_control("Período", [7, 30, 90, 365], default=30, format_func=lambda d: f"{d} días",
+                                key="periodo_visitas") or 30
+    ev = almacen.eventos_df(dias)
+    if ev.empty:
+        st.info("Todavía no hay visitas registradas en este período.")
+        return
+    ev["fecha"] = pd.to_datetime(ev.momento, unit="s").dt.tz_localize("UTC").dt.tz_convert("America/Costa_Rica")
+    ev["dia"] = ev.fecha.dt.strftime("%Y-%m-%d")
+    vis = ev[ev.tipo == "visita"]
+    hoy = pd.Timestamp.now(tz="America/Costa_Rica").strftime("%Y-%m-%d")
+    pct_tel = round(100 * (vis.dispositivo == "Teléfono").mean()) if len(vis) else 0
+    tarjetas([("👥", f"{visitas_totales():,}".replace(",", "."), "visitas en total", AZUL),
+              ("📅", len(vis), f"visitas en {dias} días", VERDE),
+              ("☀️", int((vis.dia == hoy).sum()), "visitas hoy", AMARILLO),
+              ("📱", f"{pct_tel}%", "desde teléfono", NARANJA)])
+    with st.container(border=True):
+        st.markdown("#### Visitas por día")
+        rango = pd.date_range(end=pd.Timestamp(hoy), periods=dias, freq="D").strftime("%Y-%m-%d")
+        pd_v = vis.groupby("dia").size().reindex(rango, fill_value=0).reset_index()
+        pd_v.columns = ["día", "visitas"]
+        fig = px.bar(pd_v, x="día", y="visitas", color_discrete_sequence=[VERDE])
+        fig.update_traces(marker_cornerradius=3, hovertemplate="%{x}: %{y} visitas<extra></extra>")
+        fig.update_layout(height=300, xaxis_title=None, yaxis_title=None)
+        st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key="grafico_visitas")
+    c1, c2 = st.columns(2, gap="large")
+    with c1:
+        with st.container(border=True):
+            st.markdown("#### Cantones más consultados")
+            cc = ev[ev.tipo == "consulta_canton"].detalle.value_counts().head(10).reset_index()
+            cc.columns = ["Cantón", "Consultas"]
+            st.dataframe(cc, hide_index=True, width="stretch") if len(cc) else st.caption("Sin consultas todavía.")
+            por_enlace = vis.detalle.fillna("").str.startswith("enlace:").sum()
+            st.caption(f"{por_enlace} visitas llegaron por un enlace compartido de un cantón.")
+    with c2:
+        with st.container(border=True):
+            st.markdown("#### Qué hace la gente")
+            nombres = {"consulta_canton": "Consultó un cantón", "informe_pdf": "Generó un informe PDF",
+                       "descarga_imagen": "Descargó la imagen para redes", "pregunta": "Hizo una pregunta a las actas",
+                       "descarga_datos": "Descargó datos abiertos"}
+            acc = ev[ev.tipo != "visita"].tipo.map(nombres).value_counts().reset_index()
+            acc.columns = ["Acción", "Veces"]
+            st.dataframe(acc, hide_index=True, width="stretch") if len(acc) else st.caption("Sin acciones todavía.")
+            disp = vis.dispositivo.value_counts()
+            st.caption(" · ".join(f"{k}: {v}" for k, v in disp.items()))
+    preg = ev[ev.tipo == "pregunta"].sort_values("momento", ascending=False).head(15)
+    if len(preg):
+        with st.expander("Últimas preguntas que hizo el público"):
+            for r in preg.itertuples():
+                st.markdown(f"- {esc(r.detalle)}  \n  <span style='color:{GRIS_TEXTO};font-size:13px'>"
+                            f"{r.fecha.strftime('%Y-%m-%d %H:%M')}</span>", unsafe_allow_html=True)
+
+
 def seccion_usuarios():
     st.write("Cree cuentas para su equipo y asigne a cada persona un nivel de acceso.")
     with st.container(border=True):
@@ -1403,7 +1467,7 @@ def seccion_bitacora():
                                 "detalle": st.column_config.TextColumn("Detalle", width="large")})
 
 
-with tabs[9]:
+with tabs[8]:
     if not (puede("editar") or puede("usuarios")):
         st.markdown("### Administración")
         u = usuario_actual()
@@ -1417,7 +1481,8 @@ with tabs[9]:
         secciones = [("Cargar actas", seccion_cargar), ("Actas cargadas", seccion_actas)]
         if puede("usuarios"):
             secciones.append((f"Revisión ({len(PENDIENTES)})" if len(PENDIENTES) else "Revisión", seccion_revision))
-        secciones += [("Calidad", seccion_calidad), ("Tesauro", seccion_tesauro), ("Reclasificar", seccion_reclasificar)]
+        secciones += [("Calidad", seccion_calidad), ("Visitas", seccion_visitas), ("Tesauro", seccion_tesauro),
+                      ("Reclasificar", seccion_reclasificar)]
         if puede("usuarios"):
             secciones += [("Usuarios", seccion_usuarios), ("Bitácora", seccion_bitacora)]
         sub = st.tabs([n for n, _ in secciones])
@@ -1425,5 +1490,7 @@ with tabs[9]:
             with pestana:
                 funcion()
 
-st.markdown('<div class="pie">Una herramienta de <b>Cívica</b> · civicacr.com · Los acuerdos se extraen con IA: '
-            'verifique la información con el acta original.</div>', unsafe_allow_html=True)
+st.markdown(f'<div class="pie">Una herramienta de <b>Cívica</b> · civicacr.com · '
+            f'{visitas_totales():,} visitas'.replace(",", ".") +
+            ' · Los acuerdos se extraen con IA: verifique la información con el acta original.</div>',
+            unsafe_allow_html=True)
