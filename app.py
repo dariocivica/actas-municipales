@@ -166,6 +166,13 @@ section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
 .conjunto b {{ display: block; color: {AZUL}; font-size: 16px; }}
 .conjunto span:not(.ic) {{ color: {GRIS_TEXTO}; font-size: 12px; }}
 .conj-desc {{ color: #3D5A6E; font-size: 14px; line-height: 1.45; margin: 8px 0 2px; }}
+.st-key-chips_filtros {{ flex-wrap: wrap; background: {AIRE}; border-radius: 999px; padding: 6px 10px 6px 16px;
+                         margin: 0 0 16px; row-gap: 6px; }}
+.chips-tit {{ font-weight: 800; color: {AZUL}; font-size: 14px; margin-right: 2px; }}
+.st-key-chips_filtros [data-testid="stPopover"] button {{ border-radius: 999px; min-height: 36px; padding: 2px 14px; }}
+.st-key-chips_filtros [data-testid="stPopover"] button p {{ font-size: 14px; }}
+.st-key-chips_filtros [data-testid="stTextInputRootElement"] {{ border-radius: 999px; background: #fff; }}
+.st-key-chips_filtros input {{ border-radius: 999px; min-height: 36px; }}
 .cal-leyenda {{ display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: {GRIS_TEXTO}; margin: 2px 0 8px; }}
 .cal-leyenda i, .cal-cab i {{ display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 5px;
                              font-style: normal; font-weight: 800; font-size: 12px; margin-right: 6px; }}
@@ -1361,29 +1368,72 @@ def bloque_compartir(canton: str, P: pd.DataFrame, clave: str, anio: str = "Todo
 
 
 # ------------------------------------------------------------------ Secciones (páginas)
+def _limpiar_filtros():
+    for k, v in (("f_prov", "Todas"), ("f_cant", "Todos"), ("f_tema", "Todos"), ("f_anio", "Todos"), ("f_q", "")):
+        st.session_state[k] = v
+
+
+def _elegir_tema(clave_sel: str, temas: list):
+    """Al tocar un tema en el mosaico o en la lista, se filtra toda la página."""
+    sel = st.session_state.get(clave_sel)
+    try:
+        sel = sel.selection
+        if sel.get("points"):
+            p = sel["points"][0]
+            t = p.get("label") or p.get("y")
+        elif sel.get("rows"):
+            t = temas[sel["rows"][0]]
+        else:
+            return
+    except (AttributeError, KeyError, IndexError, TypeError):
+        return
+    if t in set(df.tema):
+        st.session_state["f_tema"] = t
+
+
 def filtros_explorar():
-    """Barra horizontal de filtros. Devuelve los acuerdos filtrados y la descripción de la vista."""
-    # En el teléfono los filtros van plegados para no ocupar toda la pantalla
-    if st.session_state.get("dispositivo") == "Teléfono":
-        caja = st.expander("Filtrar por provincia, cantón, tema o año", icon=":material/tune:")
-    else:
-        caja = st.container(key="barra_filtros")
-    with caja:
-        if st.session_state.get("dispositivo") != "Teléfono":
-            st.markdown('<div class="filtros-titulo">Filtrar</div>', unsafe_allow_html=True)
-        c1, c2, c3, c4, c5 = st.columns([1, 1, 1.2, 0.8, 1.6])
-        prov = c1.selectbox("Provincia", ["Todas"] + [p for p in PROVINCIAS if p in set(df.provincia)])
-        base_p = df if prov == "Todas" else df[df.provincia == prov]
-        opciones_cant = ["Todos"] + sorted(base_p.canton.unique(), key=norm)
-        cant = c2.selectbox("Cantón", opciones_cant,
-                            index=opciones_cant.index(CANTON_URL) if CANTON_URL in opciones_cant else 0)
-        temas_op = ["Todos"] + sorted(df.tema.unique(), key=norm)
-        if st.session_state.get("f_tema") not in temas_op:
-            st.session_state["f_tema"] = "Todos"
-        tema = c3.selectbox("Tema", temas_op, key="f_tema")
-        anios = sorted([a for a in df.anio.unique() if a.isdigit()], reverse=True)
-        anio = c4.selectbox("Año", ["Todos"] + anios)
-        q = c5.text_input("Buscar palabras", placeholder="Por ejemplo: puente, patente, agua")
+    """Filtros en «chips»: una línea delgada; cada chip abre su selector."""
+    provs = ["Todas"] + [p for p in PROVINCIAS if p in set(df.provincia)]
+    st.session_state.setdefault("f_prov", "Todas")
+    if st.session_state["f_prov"] not in provs:
+        st.session_state["f_prov"] = "Todas"
+    base_p = df if st.session_state["f_prov"] == "Todas" else df[df.provincia == st.session_state["f_prov"]]
+    opciones_cant = ["Todos"] + sorted(base_p.canton.unique(), key=norm)
+    if "f_cant" not in st.session_state:
+        st.session_state["f_cant"] = CANTON_URL if CANTON_URL in opciones_cant else "Todos"
+    if st.session_state["f_cant"] not in opciones_cant:
+        st.session_state["f_cant"] = "Todos"
+    temas_op = ["Todos"] + sorted(df.tema.unique(), key=norm)
+    if st.session_state.get("f_tema") not in temas_op:
+        st.session_state["f_tema"] = "Todos"
+    anios = sorted([a for a in df.anio.unique() if a.isdigit()], reverse=True)
+    if st.session_state.get("f_anio") not in ["Todos"] + anios:
+        st.session_state["f_anio"] = "Todos"
+    ss = st.session_state
+
+    def chip(nombre, valor, neutro):
+        return f"{nombre}: {valor}" if valor != neutro else nombre
+
+    with st.container(horizontal=True, vertical_alignment="center", gap="small", key="chips_filtros"):
+        st.markdown('<span class="chips-tit">Filtrar</span>', unsafe_allow_html=True)
+        with st.popover(chip("Provincia", ss["f_prov"], "Todas"), icon=":material/map:",
+                        type="primary" if ss["f_prov"] != "Todas" else "secondary"):
+            st.selectbox("Provincia", provs, key="f_prov")
+        with st.popover(chip("Cantón", ss["f_cant"], "Todos"), icon=":material/location_on:",
+                        type="primary" if ss["f_cant"] != "Todos" else "secondary"):
+            st.selectbox("Cantón", opciones_cant, key="f_cant")
+        with st.popover(chip("Tema", ss["f_tema"], "Todos"), icon=":material/sell:",
+                        type="primary" if ss["f_tema"] != "Todos" else "secondary"):
+            st.selectbox("Tema", temas_op, key="f_tema")
+        with st.popover(chip("Año", ss["f_anio"], "Todos"), icon=":material/calendar_month:",
+                        type="primary" if ss["f_anio"] != "Todos" else "secondary"):
+            st.selectbox("Año", ["Todos"] + anios, key="f_anio")
+        st.text_input("Buscar palabras", placeholder="🔍 Buscar palabras: puente, patente…", key="f_q",
+                      label_visibility="collapsed", width=280)
+        if any(ss.get(k) not in (None, "", "Todas", "Todos") for k in ("f_prov", "f_cant", "f_tema", "f_anio", "f_q")):
+            st.button("Quitar filtros", icon=":material/filter_alt_off:", type="tertiary", on_click=_limpiar_filtros,
+                      key="limpiar_filtros")
+    prov, cant, tema, anio, q = ss["f_prov"], ss["f_cant"], ss["f_tema"], ss["f_anio"], ss.get("f_q", "")
     A = base_p
     if cant != "Todos":
         A = A[A.canton == cant]
@@ -1398,6 +1448,28 @@ def filtros_explorar():
         cant if cant != "Todos" else (prov if prov != "Todas" else "Todo el país"),
         tema if tema != "Todos" else "", anio if anio != "Todos" else "", f'"{q}"' if q else ""] if x)
     return A, alcance, prov, anio
+
+
+def mosaico_temas(D):
+    """Mosaico: cada tema es un bloque proporcional a su cantidad de acuerdos."""
+    t = D.groupby("tema").size().sort_values(ascending=False).reset_index(name="acuerdos")
+    t["pct"] = t.acuerdos / t.acuerdos.sum() * 100
+    fig = go.Figure(go.Treemap(
+        labels=t.tema, parents=[""] * len(t), values=t.acuerdos,
+        marker=dict(colors=[color_tema(x) for x in t.tema], line=dict(color="white", width=3), cornerradius=8),
+        texttemplate="<b>%{label}</b><br>%{value} acuerdos · %{customdata:.0f} %", customdata=t.pct,
+        textfont=dict(size=15, family="Figtree, sans-serif"), textposition="top left",
+        hovertemplate="<b>%{label}</b><br>%{value} acuerdos (%{customdata:.0f} %)<extra></extra>",
+        tiling=dict(pad=2), pathbar=dict(visible=False), sort=True))
+    fig.update_layout(height=430, margin=dict(l=0, r=0, t=0, b=0))
+    return fig, list(t.tema)
+
+
+def lista_temas(D):
+    t = D.groupby("tema").size().sort_values(ascending=False).reset_index(name="acuerdos")
+    t["porcentaje"] = t.acuerdos / t.acuerdos.sum()
+    t.insert(0, "n", range(1, len(t) + 1))
+    return t
 
 
 def ir_a_busqueda(texto: str):
@@ -1469,9 +1541,29 @@ def pagina_explorar():
     with c1:
         with st.container(border=True):
             titulo_ayuda("¿Sobre qué se decide?",
-                         "Cantidad de acuerdos de cada **tema** del tesauro, según los filtros que eligió. "
-                         "La barra más larga es el tema sobre el que más se decidió.")
-            st.plotly_chart(barras_temas(A), width="stretch", config={"displayModeBar": False}, key="g_temas")
+                         "Cada bloque es un **tema** del tesauro: mientras más grande, más acuerdos tiene. "
+                         "**Toque un tema** para ver solo sus acuerdos en toda la página. Con «Lista» los ve en orden.")
+            vista_t = st.segmented_control("Vista de temas", ["Mosaico", "Lista"], default="Mosaico",
+                                           key="vista_temas", label_visibility="collapsed") or "Mosaico"
+            if vista_t == "Mosaico":
+                fig_m, temas_m = mosaico_temas(A)
+                st.plotly_chart(fig_m, width="stretch", config={"displayModeBar": False, "staticPlot": True},
+                                key="g_mosaico")
+                actual = st.session_state.get("f_tema", "Todos")
+                st.session_state["pills_tema"] = actual if actual in temas_m else None
+                st.pills("Filtrar por tema", temas_m, key="pills_tema", label_visibility="collapsed",
+                         on_change=lambda: st.session_state.__setitem__(
+                             "f_tema", st.session_state.get("pills_tema") or "Todos"))
+            else:
+                L = lista_temas(A)
+                st.dataframe(L, hide_index=True, width="stretch", key="g_lista", height=min(36 * len(L) + 40, 430),
+                             on_select=lambda: _elegir_tema("g_lista", list(L.tema)), selection_mode="single-row",
+                             column_config={"n": st.column_config.NumberColumn("", width=36),
+                                            "tema": st.column_config.TextColumn("Tema", width="medium"),
+                                            "acuerdos": st.column_config.NumberColumn("Acuerdos", width="small"),
+                                            "porcentaje": st.column_config.ProgressColumn(
+                                                "Porcentaje", format="percent", min_value=0, max_value=1)})
+            st.caption("Toque un tema para ver solo sus acuerdos en toda la página.")
     with c2:
         with st.container(border=True):
             titulo_ayuda("¿Dónde se decide?",
