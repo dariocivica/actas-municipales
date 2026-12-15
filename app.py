@@ -80,6 +80,7 @@ st.markdown(f"""
 html, body, .stApp, [class*="css"], button, input, textarea, select, .stMarkdown {{ font-family: 'Figtree', sans-serif; }}
 .block-container {{ padding-top: 4.6rem; max-width: 1280px; }}
 h1, h2, h3, h4 {{ font-family: 'Figtree', sans-serif; font-weight: 800 !important; color: {AZUL}; letter-spacing: -.01em; }}
+[data-testid="stMarkdownContainer"] h4 {{ font-size: 1.3rem !important; line-height: 1.25 !important; padding: .2rem 0 !important; }}
 section[data-testid="stSidebar"] {{ background: {AIRE}; }}
 section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
 
@@ -206,6 +207,31 @@ section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
 .cal-mes-ley i {{ display: inline-block; width: 16px; height: 16px; border-radius: 4px; vertical-align: -3px; }}
 .cal-mes-ley i.vacio {{ background: #F1F3F4; }}
 .cal-mes-ley .sep {{ margin-left: 14px; }}
+.acu-lista {{ display: flex; flex-direction: column; gap: 8px; margin: 4px 0 6px; }}
+details.acu {{ border: 1px solid {LINEA}; border-radius: 14px; background: #fff; padding: 12px 16px; }}
+details.acu[open] {{ box-shadow: 0 4px 14px rgba(11,57,84,.07); }}
+details.acu summary {{ cursor: pointer; list-style: none; }}
+details.acu summary::-webkit-details-marker {{ display: none; }}
+.acu-cab {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 4px; }}
+.acu-cab .fecha {{ color: {GRIS_TEXTO}; font-size: 13px; font-weight: 600; }}
+.acu-cab .tema {{ display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 2px 10px;
+                 font-size: 12px; font-weight: 600; }}
+.acu-cab .tema i {{ width: 8px; height: 8px; border-radius: 50%; display: inline-block; }}
+.acu-cab .firme {{ color: #2E6B64; font-size: 12px; font-weight: 700; }}
+.acu-tit {{ color: {AZUL}; font-size: 16px; font-weight: 700; line-height: 1.35; }}
+.acu-cuerpo p {{ color: #3D5A6E; font-size: 15px; line-height: 1.55; margin: 10px 0 6px; }}
+.acu-pie {{ color: {GRIS_TEXTO}; font-size: 12px; }}
+.acu-pie .vot {{ margin-left: 6px; }}
+.dif-tit {{ color: {GRIS_TEXTO}; font-size: 13px; margin: 8px 0 4px; }}
+.dif-tit b {{ color: {AZUL}; }}
+.dif-fila {{ display: grid; grid-template-columns: minmax(110px, 1fr) 1.2fr 86px; gap: 10px; align-items: center;
+            padding: 5px 0; }}
+.dif-fila .t {{ color: {AZUL}; font-size: 14px; font-weight: 600; }}
+.dif-fila .b {{ height: 10px; background: #EEF1F3; border-radius: 5px; overflow: hidden; }}
+.dif-fila .b i {{ display: block; height: 10px; border-radius: 5px; }}
+.dif-fila .v {{ color: {AZUL}; font-size: 13px; font-weight: 700; text-align: right; }}
+.dif-igual {{ color: #3D5A6E; font-size: 15px; }}
+.preg-pasos {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin: 14px 0 8px; }}
 .cal-leyenda {{ display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: {GRIS_TEXTO}; margin: 2px 0 8px; }}
 .cal-leyenda i, .cal-cab i {{ display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 5px;
                              font-style: normal; font-weight: 800; font-size: 12px; margin-right: 6px; }}
@@ -377,7 +403,17 @@ section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
   .asis-frase {{ font-size: 16px; }}
   [data-testid="stLayoutWrapper"]:has(> .st-key-ficha_lateral) {{ position: static; }}
   .ficha-lat .mapa-cerca {{ max-width: 320px; }}
-  .st-key-portada {{ padding: 18px 14px 14px; border-radius: 20px; }}
+  .st-key-portada {{ padding: 16px 12px 12px; border-radius: 20px; }}
+  .st-key-portada h1 {{ font-size: 21px !important; }}
+  .st-key-portada [data-testid="stForm"] [data-testid="stHorizontalBlock"] {{ flex-wrap: nowrap !important; gap: 6px; }}
+  .st-key-portada [data-testid="stForm"] [data-testid="stColumn"] {{ min-width: 0 !important; width: auto !important; }}
+  .st-key-portada [data-testid="stForm"] [data-testid="stColumn"]:last-child {{ flex: 0 0 52px !important; }}
+  .st-key-portada [data-testid="stFormSubmitButton"] button {{ padding: 0; min-height: 44px; }}
+  .st-key-portada [data-testid="stFormSubmitButton"] button p {{ display: none; }}
+  .st-key-portada input {{ min-height: 44px; font-size: 15px; }}
+  .st-key-atajos > div:nth-child(4) {{ display: none; }}
+  .st-key-atajos p.ej {{ display: none; }}
+  .dif-fila {{ grid-template-columns: minmax(90px, 1fr) 1fr 72px; }}
   .cifras-linea span {{ margin: 0 6px; }}
   .paso-card {{ margin-bottom: 8px; }}
   .st-key-nav_movil {{ display: flex !important; position: fixed; left: 0; right: 0; bottom: 0; z-index: 999990;
@@ -1520,7 +1556,10 @@ def filtros_explorar():
         st.selectbox("Cantón", opciones_cant, key="f_cant")
         st.selectbox("Tema", temas_op, key="f_tema")
         st.selectbox("Año", ["Todos"] + anios, key="f_anio")
-        st.text_input("Buscar palabras", placeholder="Ej.: puente, patente", key="f_q")
+        if ss.get("f_q"):
+            st.button(f"Palabras: «{ss['f_q']}»  ✕", key="quitar_q", type="secondary", width="stretch",
+                      on_click=lambda: st.session_state.__setitem__("f_q", ""),
+                      help="Quitar la búsqueda por palabras")
         if activos:
             st.button("Quitar filtros", icon=":material/filter_alt_off:", type="tertiary", on_click=_limpiar_filtros,
                       key="limpiar_filtros", width="stretch")
@@ -1545,20 +1584,23 @@ def mosaico_temas(D):
     """Mosaico: cada tema es un bloque proporcional a su cantidad de acuerdos."""
     t = D.groupby("tema").size().sort_values(ascending=False).reset_index(name="acuerdos")
     t["pct"] = t.acuerdos / t.acuerdos.sum() * 100
+    raiz = "Todos los temas"
+    textos = [""] + [f"<b>{x}</b><br>{v} acuerdo{'s' if v != 1 else ''} · {p:.0f} %"
+                     for x, v, p in zip(t.tema, t.acuerdos, t.pct)]
     fig = go.Figure(go.Treemap(
-        labels=t.tema, parents=[""] * len(t), values=t.acuerdos,
-        marker=dict(colors=[color_tema(x) for x in t.tema], line=dict(color="white", width=3), cornerradius=8),
-        texttemplate="<b>%{label}</b><br>%{value} acuerdos · %{customdata:.0f} %", customdata=t.pct,
+        labels=[raiz] + list(t.tema), parents=[""] + [raiz] * len(t), values=[int(t.acuerdos.sum())] + list(t.acuerdos),
+        branchvalues="total", text=textos, texttemplate="%{text}",
+        marker=dict(colors=["#FFFFFF"] + [color_tema(x) for x in t.tema], line=dict(color="white", width=3),
+                    cornerradius=8),
         textfont=dict(size=15, family="Figtree, sans-serif"), textposition="top left",
-        hovertemplate="<b>%{label}</b><br>%{value} acuerdos (%{customdata:.0f} %)<extra></extra>",
-        tiling=dict(pad=2), pathbar=dict(visible=False), sort=True))
+        hovertemplate="%{text}<extra></extra>", tiling=dict(pad=2), pathbar=dict(visible=False), sort=True))
     fig.update_layout(height=430, margin=dict(l=0, r=0, t=0, b=0))
     return fig, list(t.tema)
 
 
 def lista_temas(D):
     t = D.groupby("tema").size().sort_values(ascending=False).reset_index(name="acuerdos")
-    t["porcentaje"] = t.acuerdos / t.acuerdos.sum()
+    t["porcentaje"] = (t.acuerdos / t.acuerdos.sum() * 100).round()
     t.insert(0, "n", range(1, len(t) + 1))
     return t
 
@@ -1581,6 +1623,12 @@ def ir_a_busqueda(texto: str):
                 st.session_state["f_tema"] = t
                 st.toast(f"Mostrando los acuerdos sobre {t}.", icon=":material/filter_alt:")
                 return
+    # Una a tres palabras sueltas: se buscan en los acuerdos de esta página. Una pregunta: la responde la IA.
+    if palabras <= 3 and "?" not in texto and "¿" not in texto:
+        evento("busqueda", f"palabras: {nq}")
+        st.session_state["f_q"] = texto.strip()
+        st.toast(f"Mostrando los acuerdos que mencionan «{texto.strip()}».", icon=":material/search:")
+        return
     evento("busqueda", "pregunta")
     st.session_state["pregunta_pendiente"] = texto
     st.switch_page(PAGINA_PREGUNTAR)
@@ -1599,7 +1647,7 @@ def pagina_explorar():
         with st.form("buscar_todo", border=False, clear_on_submit=True):
             b1, b2 = st.columns([6, 1], vertical_alignment="bottom")
             q = b1.text_input("¿Qué quiere saber?", label_visibility="collapsed",
-                              placeholder="Escriba un cantón, un tema o una pregunta…")
+                              placeholder="Busque un cantón, un tema, una palabra o haga una pregunta…")
             buscar = b2.form_submit_button("Buscar", type="primary", icon=":material/search:", width="stretch")
         ej_canton = df.canton.value_counts().index[0]
         validos_df = df[df.tema != tz.SIN_CLASIFICAR]
@@ -1656,7 +1704,7 @@ def pagina_explorar():
                                                 "tema": st.column_config.TextColumn("Tema", width="medium"),
                                                 "acuerdos": st.column_config.NumberColumn("Acuerdos", width="small"),
                                                 "porcentaje": st.column_config.ProgressColumn(
-                                                    "Porcentaje", format="percent", min_value=0, max_value=1)})
+                                                    "Porcentaje", format="%.0f %%", min_value=0, max_value=100)})
                 st.caption("Toque un tema para ver solo sus acuerdos en toda la página.")
         with c2:
             with st.container(border=True):
@@ -1700,6 +1748,59 @@ def pagina_explorar():
             st.markdown(f'<div class="tabla-ct"><table><tr><th></th>{cab}</tr>{filas}</table></div>'
                         f'{leyenda_escala(rangos).replace("Sin actas cargadas", "Sin acuerdos de ese tema · «Sin clasificar» en gris")}',
                         unsafe_allow_html=True)
+
+
+def comparacion_pais(P, resto):
+    """Frases cortas: en qué temas el cantón decide más o menos que el promedio del país."""
+    Pv, Rv = P[P.tema != tz.SIN_CLASIFICAR], resto[resto.tema != tz.SIN_CLASIFICAR]
+    if Pv.empty or Rv.empty:
+        st.caption("Hace falta información de otros cantones para comparar.")
+        return
+    pc = Pv.tema.value_counts(normalize=True) * 100
+    pr = Rv.tema.value_counts(normalize=True) * 100
+    idx = pc.index.union(pr.index)
+    dif = (pc.reindex(idx).fillna(0) - pr.reindex(idx).fillna(0)).round()
+    mas = dif[dif >= 3].sort_values(ascending=False)
+    menos = dif[dif <= -3].sort_values()
+    tope = max(abs(dif).max(), 1)
+
+    def filas(serie, color, signo):
+        return "".join(
+            f'<div class="dif-fila"><span class="t">{esc(t)}</span><span class="b"><i style="width:{abs(v) / tope * 100:.0f}%;'
+            f'background:{color}"></i></span><span class="v">{signo}{abs(int(v))} puntos</span></div>'
+            for t, v in serie.items())
+    html = ""
+    if len(mas):
+        html += f'<div class="dif-tit">Decide <b>más</b> que el país sobre</div>{filas(mas, NARANJA, "+")}'
+    if len(menos):
+        html += f'<div class="dif-tit">Decide <b>menos</b> que el país sobre</div>{filas(menos, "#7FA7BE", "−")}'
+    if not html:
+        html = '<p class="dif-igual">Sus temas pesan casi lo mismo que en el resto del país.</p>'
+    st.markdown(f'<div class="dif">{html}</div>', unsafe_allow_html=True)
+
+
+def tarjetas_acuerdos(P, clave: str, por_pagina: int = 8):
+    """Acuerdos como tarjetas: fecha en palabras, título, tema y estado. Al tocar se lee el texto completo."""
+    n = st.session_state.get(f"{clave}_n", por_pagina)
+    html = ""
+    for r in P.head(n).itertuples():
+        fecha = fecha_palabras(r.fecha) if r.fecha else "Sin fecha"
+        tema_t = r.tema + (f" · {r.subtema}" if r.subtema else "")
+        firme = '<span class="firme">✓ En firme</span>' if r.firme else ""
+        votacion = f'<span class="vot">{esc(r.votacion)}</span>' if r.votacion else ""
+        html += (f'<details class="acu"><summary><div class="acu-cab"><span class="fecha">{esc(fecha)}</span>'
+                 f'<span class="tema" style="background:{color_tema(r.tema)}1F;color:{AZUL}">'
+                 f'<i style="background:{color_tema(r.tema)}"></i>{esc(tema_t)}</span>{firme}</div>'
+                 f'<div class="acu-tit">{esc(r.titulo)}</div></summary>'
+                 f'<div class="acu-cuerpo"><p>{esc(r.texto or "Sin texto.")}</p>'
+                 f'<div class="acu-pie">{esc(r.sesion or "")} · Acuerdo {esc(r.numero or "s. n.")} {votacion}</div>'
+                 f'</div></details>')
+    st.markdown(f'<div class="acu-lista">{html}</div>', unsafe_allow_html=True)
+    if len(P) > n:
+        if st.button(f"Ver más acuerdos ({len(P) - n} más)", key=f"{clave}_mas", type="tertiary",
+                     icon=":material/expand_more:"):
+            st.session_state[f"{clave}_n"] = n + por_pagina * 2
+            st.rerun()
 
 
 def elegir_canton(c):
@@ -1784,111 +1885,95 @@ def pagina_canton():
         if P.empty:
             st.info("No hay acuerdos de este cantón en el año elegido.")
             return
-        c1, c2 = st.columns(2, gap="large")
-        with c1:
-            with st.container(border=True):
+        t_res, t_asis, t_acu, t_comp = st.tabs([":material/insights: Resumen", ":material/groups: Asistencia",
+                                                ":material/description: Acuerdos",
+                                                ":material/share: Compartir y descargar"])
+        with t_res:
+            c1, c2 = st.columns([1.15, 1], gap="medium")
+            with c1, st.container(border=True):
                 titulo_ayuda("Temas del cantón",
-                             "Los temas sobre los que más decidió el concejo de este cantón, como porcentaje del total "
-                             "de sus acuerdos.")
-                st.plotly_chart(dona_temas(P), width="stretch", config={"displayModeBar": False}, key="g_dona")
-        with c2:
+                             "Cada bloque es un tema: mientras más grande, más acuerdos tomó el concejo sobre ese tema.")
+                fig_m, _ = mosaico_temas(P[P.tema != tz.SIN_CLASIFICAR] if (P.tema != tz.SIN_CLASIFICAR).any() else P)
+                fig_m.update_layout(height=360)
+                st.plotly_chart(fig_m, width="stretch", config={"displayModeBar": False, "staticPlot": True},
+                                key="g_mosaico_canton")
+            with c2, st.container(border=True):
+                titulo_ayuda("¿En qué se diferencia del país?",
+                             "Compara cuánto pesa cada tema en este cantón con el promedio de los demás cantones. "
+                             "Por ejemplo, «+27 puntos» quiere decir que ese tema ocupa 27 puntos porcentuales más "
+                             "de sus acuerdos que en el resto del país.")
+                comparacion_pais(P, resto)
             with st.container(border=True):
-                titulo_ayuda("Comparado con el resto del país",
-                             "Compara el peso de cada tema en este cantón con el de los demás cantones. "
-                             "**Naranja**: este cantón decide **más** sobre ese tema que el resto. **Verde**: decide "
-                             "**menos**. Se mide en puntos porcentuales.")
-                Pv, Rv = P[P.tema != tz.SIN_CLASIFICAR], resto[resto.tema != tz.SIN_CLASIFICAR]
-                pc = Pv.tema.value_counts(normalize=True) * 100
-                pr = Rv.tema.value_counts(normalize=True) * 100 if len(Rv) else pd.Series(dtype=float)
-                idx = pc.index.union(pr.index)
-                dif = (pc.reindex(idx).fillna(0) - pr.reindex(idx).fillna(0)).sort_values()
-                fig = go.Figure(go.Bar(x=dif.values, y=dif.index, orientation="h",
-                                       marker_color=[NARANJA if v > 0 else VERDE for v in dif.values],
-                                       marker_cornerradius=5, text=[f"{v:+.0f} pts" for v in dif.values],
-                                       textposition="outside", cliponaxis=False,
-                                       hovertemplate="%{y}: %{x:+.1f} puntos<extra></extra>"))
-                pad = max(abs(dif).max() * 0.55, 3) if len(dif) else 3
-                fig.update_layout(height=max(300, 34 * len(dif) + 40), xaxis_visible=False)
-                fig.update_xaxes(range=[min(dif.min(), 0) - pad, max(dif.max(), 0) + pad])
-                fig.update_yaxes(automargin=True, ticksuffix="  ")
-                st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key="g_comp")
-        with st.container(border=True):
-            titulo_ayuda("Acuerdos por mes",
-                         "Cuántos acuerdos tomó el concejo de este cantón cada mes. Con «Ver un tema» puede ver solo "
-                         "los acuerdos de un tema.")
-            linea_tiempo(P, "canton")
-        with st.container(border=True):
+                titulo_ayuda("Acuerdos por mes",
+                             "Cuántos acuerdos tomó el concejo de este cantón cada mes. Con «Ver un tema» puede ver solo "
+                             "los acuerdos de un tema.")
+                linea_tiempo(P, "canton")
+        with t_asis:
             seccion_asistencia(elegido, anio, P.acta_id.nunique())
-        with st.container(border=True):
-            titulo_ayuda("Acuerdos recientes",
-                         "Los últimos acuerdos de este cantón. Toque uno para leer su texto, la votación y la sesión.")
-            for r in P.sort_values("fecha", ascending=False).head(8).itertuples():
-                with st.expander(f"{r.fecha or 's. f.'} · {r.titulo}"):
-                    st.markdown(pill(r.tema + (f" > {r.subtema}" if r.subtema else ""), color_tema(r.tema)),
-                                unsafe_allow_html=True)
-                    st.write(r.texto or "Sin texto.")
-                    st.caption(f"{r.sesion} · Acuerdo {r.numero or 's. n.'} · {r.votacion or ''}"
-                               f"{' · en firme' if r.firme else ''}")
-
-        k1, k2 = st.columns([1.9, 1], gap="medium")
-        with k1, st.container(border=True, key="caja_compartir"):
-            bloque_compartir(elegido, P, "canton", anio)
-        with k2, st.container(border=True, key="caja_informe"):
-            st.markdown("#### Informe y datos")
-            st.caption("Un informe en PDF con el diseño de Cívica para imprimir o enviar.")
-            con_lista = st.checkbox("Incluir la lista completa de acuerdos", value=False,
-                                    key=f"lista_{elegido}_{anio}",
-                                    help="Agrega al final cada acuerdo con su texto. El informe queda más largo.")
-            clave_inf = f"pdf_{elegido}_{anio}_{con_lista}"
-            ci2 = st
-            if st.button("Preparar informe", key=f"btn_{clave_inf}", width="stretch",
-                         icon=":material/picture_as_pdf:"):
-                evento("informe_pdf", elegido)
-                with st.spinner("Armando el informe…"):
-                    st.session_state[clave_inf] = informe.generar(
-                        elegido, provincia_de(elegido), P, resto,
-                        f"Año {anio}" if anio != "Todos" else "Todos los años cargados",
-                        COLOR_TEMA, st.session_state.get(f"ia_perfil_{elegido}_{anio}"), incluir_acuerdos=con_lista)
-            if st.session_state.get(clave_inf):
-                ci2.download_button("Descargar PDF", st.session_state[clave_inf], f"Informe acuerdos {elegido}.pdf",
-                                    "application/pdf", type="primary", width="stretch", icon=":material/download:",
-                                    key=f"dl_{clave_inf}")
-            st.divider()
-            st.markdown("**Paquete de datos del cantón**")
-            st.caption("Todo en un archivo comprimido (ZIP): acuerdos y asistencia en Excel, lista de actas e informe en PDF.")
-            clave_zip = f"zip_{elegido}_{anio}"
-            if st.button("Preparar paquete", key=f"btn_{clave_zip}", width="stretch", icon=":material/inventory_2:"):
-                import zipfile
-                with st.spinner("Armando el paquete…"):
-                    cols_a = [c for c in ["canton", "provincia", "fecha", "sesion", "numero", "titulo", "texto", "tema",
-                                          "subtema", "votacion", "firme"] if c in P]
-                    A_c = ASIS[ASIS.canton == elegido]
-                    if anio != "Todos":
-                        A_c = A_c[A_c.anio == anio]
-                    act_c = actas_todas[(actas_todas.canton == elegido) & (actas_todas.estado == "publicada")]
-                    if anio != "Todos":
-                        act_c = act_c[act_c.fecha.str[:4] == anio]
-                    pdf = informe.generar(elegido, provincia_de(elegido), P, resto,
-                                          f"Año {anio}" if anio != "Todos" else "Todos los años cargados", COLOR_TEMA,
-                                          st.session_state.get(f"ia_perfil_{elegido}_{anio}"), incluir_acuerdos=False)
-                    b = io.BytesIO()
-                    with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
-                        z.writestr(f"Acuerdos {elegido}.xlsx", _excel({"Acuerdos": P[cols_a]}))
-                        if len(A_c):
-                            z.writestr(f"Asistencia {elegido}.xlsx", _excel({"Asistencia": A_c[[
-                                "fecha", "sesion", "nombre", "cargo", "nota", "estado", "sustituye_a"]]}))
-                        z.writestr(f"Actas {elegido}.csv",
-                                   act_c[["archivo", "sesion", "fecha"]].to_csv(index=False).encode("utf-8-sig"))
-                        z.writestr(f"Informe {elegido}.pdf", pdf)
-                        z.writestr("LEAME.txt", (f"Datos del cantón de {elegido} - Acuerdos municipales de Cívica\n{APP_URL}\n"
-                                                 f"Licencia: {LICENCIA}\nLos acuerdos se extraen con IA: verifique con el acta "
-                                                 "original.\n").encode("utf-8"))
-                    st.session_state[clave_zip] = b.getvalue()
-                    evento("paquete_canton", elegido)
-            if st.session_state.get(clave_zip):
-                st.download_button(f"Descargar paquete de {elegido}", st.session_state[clave_zip], f"Datos {elegido}.zip",
-                                   "application/zip", type="primary", width="stretch", icon=":material/download:",
-                                   key=f"dl_{clave_zip}")
+        with t_acu:
+            titulo_ayuda("Acuerdos del cantón",
+                         "Los acuerdos más recientes. Toque uno para leer su texto completo, la sesión y la votación.")
+            tarjetas_acuerdos(P.sort_values("fecha", ascending=False), clave=f"acu_{elegido}_{anio}")
+        with t_comp:
+            k1, k2 = st.columns([1.9, 1], gap="medium")
+            with k1, st.container(border=True, key="caja_compartir"):
+                bloque_compartir(elegido, P, "canton", anio)
+            with k2, st.container(border=True, key="caja_informe"):
+                st.markdown("#### Informe y datos")
+                st.caption("Un informe en PDF con el diseño de Cívica para imprimir o enviar.")
+                con_lista = st.checkbox("Incluir la lista completa de acuerdos", value=False,
+                                        key=f"lista_{elegido}_{anio}",
+                                        help="Agrega al final cada acuerdo con su texto. El informe queda más largo.")
+                clave_inf = f"pdf_{elegido}_{anio}_{con_lista}"
+                ci2 = st
+                if st.button("Preparar informe", key=f"btn_{clave_inf}", width="stretch",
+                             icon=":material/picture_as_pdf:"):
+                    evento("informe_pdf", elegido)
+                    with st.spinner("Armando el informe…"):
+                        st.session_state[clave_inf] = informe.generar(
+                            elegido, provincia_de(elegido), P, resto,
+                            f"Año {anio}" if anio != "Todos" else "Todos los años cargados",
+                            COLOR_TEMA, st.session_state.get(f"ia_perfil_{elegido}_{anio}"), incluir_acuerdos=con_lista)
+                if st.session_state.get(clave_inf):
+                    ci2.download_button("Descargar PDF", st.session_state[clave_inf], f"Informe acuerdos {elegido}.pdf",
+                                        "application/pdf", type="primary", width="stretch", icon=":material/download:",
+                                        key=f"dl_{clave_inf}")
+                st.divider()
+                st.markdown("**Paquete de datos del cantón**")
+                st.caption("Todo en un archivo comprimido (ZIP): acuerdos y asistencia en Excel, lista de actas e informe en PDF.")
+                clave_zip = f"zip_{elegido}_{anio}"
+                if st.button("Preparar paquete", key=f"btn_{clave_zip}", width="stretch", icon=":material/inventory_2:"):
+                    import zipfile
+                    with st.spinner("Armando el paquete…"):
+                        cols_a = [c for c in ["canton", "provincia", "fecha", "sesion", "numero", "titulo", "texto", "tema",
+                                              "subtema", "votacion", "firme"] if c in P]
+                        A_c = ASIS[ASIS.canton == elegido]
+                        if anio != "Todos":
+                            A_c = A_c[A_c.anio == anio]
+                        act_c = actas_todas[(actas_todas.canton == elegido) & (actas_todas.estado == "publicada")]
+                        if anio != "Todos":
+                            act_c = act_c[act_c.fecha.str[:4] == anio]
+                        pdf = informe.generar(elegido, provincia_de(elegido), P, resto,
+                                              f"Año {anio}" if anio != "Todos" else "Todos los años cargados", COLOR_TEMA,
+                                              st.session_state.get(f"ia_perfil_{elegido}_{anio}"), incluir_acuerdos=False)
+                        b = io.BytesIO()
+                        with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
+                            z.writestr(f"Acuerdos {elegido}.xlsx", _excel({"Acuerdos": P[cols_a]}))
+                            if len(A_c):
+                                z.writestr(f"Asistencia {elegido}.xlsx", _excel({"Asistencia": A_c[[
+                                    "fecha", "sesion", "nombre", "cargo", "nota", "estado", "sustituye_a"]]}))
+                            z.writestr(f"Actas {elegido}.csv",
+                                       act_c[["archivo", "sesion", "fecha"]].to_csv(index=False).encode("utf-8-sig"))
+                            z.writestr(f"Informe {elegido}.pdf", pdf)
+                            z.writestr("LEAME.txt", (f"Datos del cantón de {elegido} - Acuerdos municipales de Cívica\n{APP_URL}\n"
+                                                     f"Licencia: {LICENCIA}\nLos acuerdos se extraen con IA: verifique con el acta "
+                                                     "original.\n").encode("utf-8"))
+                        st.session_state[clave_zip] = b.getvalue()
+                        evento("paquete_canton", elegido)
+                if st.session_state.get(clave_zip):
+                    st.download_button(f"Descargar paquete de {elegido}", st.session_state[clave_zip], f"Datos {elegido}.zip",
+                                       "application/zip", type="primary", width="stretch", icon=":material/download:",
+                                       key=f"dl_{clave_zip}")
 
 
 LIMITE_PREGUNTAS = int(os.getenv("LIMITE_PREGUNTAS", "15"))  # por visita, para cuidar el plan gratuito de la IA
@@ -1938,6 +2023,16 @@ def pagina_preguntar():
                                     "filtros": filtros, "n": len(usados)})
                 except ia.ErrorIA as e:
                     st.error(str(e))
+    if not hist:
+        pasos = [("1", AZUL, "Escriba con sus palabras", "Por ejemplo: «¿qué se aprobó sobre agua potable en Acosta?»."),
+                 ("2", VERDE, "La IA busca en las actas", "Si nombra un cantón, un año o un tema, busca solo ahí."),
+                 ("3", NARANJA, "Verifique las fuentes", "Cada respuesta cita los acuerdos con un número, como [2], "
+                                                         "para que pueda revisarlos.")]
+        st.markdown('<div class="preg-pasos">' + "".join(
+            f'<div class="paso-card"><div class="num" style="background:{c}">{n}</div><b>{t}</b><span>{d}</span></div>'
+            for n, c, t, d in pasos) + '</div>', unsafe_allow_html=True)
+        st.caption(f"Busca entre {len(df):,} acuerdos de {df.canton.nunique()} cantones. ".replace(",", ".") +
+                   "Las respuestas se basan solo en las actas cargadas en la plataforma.")
     for h in hist:
         with st.chat_message("user", avatar=":material/person:"):
             st.markdown(h["p"])
@@ -1951,7 +2046,7 @@ def pagina_preguntar():
                 with st.expander(f"Ver los {len(h['fuentes'])} acuerdos citados"):
                     for r in h["fuentes"].itertuples():
                         st.markdown(f"**[{r.cita}] {esc(r.titulo)}**  \n"
-                                    f"{esc(r.canton)} · {esc(r.fecha or 's. f.')} · {esc(r.sesion)} · "
+                                    f"{esc(r.canton)} · {esc(fecha_palabras(r.fecha) if r.fecha else 's. f.')} · {esc(r.sesion)} · "
                                     f"Acuerdo {esc(r.numero or 's. n.')}")
                         st.caption(f"{r.tema}{' > ' + r.subtema if r.subtema else ''} — {str(r.texto)[:400]}")
     if hist and st.button("Borrar conversación", icon=":material/delete_sweep:"):
@@ -3332,6 +3427,11 @@ if CANTON_URL and not st.session_state.get("enlace_usado"):
         st.switch_page(PAGINA_CANTON, query_params={"canton": CANTON_URL})
 
 navegacion.run()
+
+if not puede("editar"):
+    st.markdown("<style>@media (max-width: 640px) { [data-testid='stExpandSidebarButton'], "
+                "[data-testid='stSidebarCollapsedControl'], [data-testid='stSidebarCollapseButton'] "
+                "{ display: none !important; } }</style>", unsafe_allow_html=True)
 
 # Menú fijo abajo en el teléfono, como en las aplicaciones (en la computadora no se ve)
 with st.container(horizontal=True, key="nav_movil"):
