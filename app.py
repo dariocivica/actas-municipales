@@ -260,6 +260,24 @@ details.acu[open] .acu-adel {{ display: none; }}
 .aa-up {{ color: #B4501F; }} .aa-dn {{ color: #2C6A8C; }} .aa-eq {{ color: {GRIS_TEXTO}; font-weight: 400; }}
 @media (max-width: 640px) {{ .aa-f {{ grid-template-columns: 1fr 1fr 1fr; gap: 8px; }}
   .aa-t {{ grid-column: 1 / -1; }} .aa-h span:first-child {{ display: none; }} }}
+.st-key-rev_cola [data-testid="stButton"] button {{ justify-content: flex-start; text-align: left; width: 100%;
+  border: 1px solid {LINEA}; border-radius: 10px; padding: 8px 10px; background: #fff; min-height: 0; }}
+.st-key-rev_cola [data-testid="stButton"] button > div {{ justify-content: flex-start; width: 100%; }}
+.st-key-rev_cola [data-testid="stButton"] button p {{ font-size: 13px; text-align: left; line-height: 1.35; color: #33475B; }}
+.st-key-rev_cola [class*="_on"] button {{ background: #E3EEF2 !important; border-color: #5E9DB8 !important; }}
+.rev-cab b {{ display: block; font-size: 19px; color: {AZUL}; font-weight: 800; }}
+.rev-cab span {{ font-size: 12.5px; color: {GRIS_TEXTO}; }}
+.rev-chk {{ display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }}
+.rev-chk span {{ font-size: 12.5px; border-radius: 999px; padding: 3px 10px; font-weight: 600; }}
+.rev-chk .ok {{ background: #E1F2EF; color: #2E6B64; }} .rev-chk .wa {{ background: #FBEBD3; color: #8A5A0B; }}
+[class*="st-key-revac_"] {{ border: 1px solid {LINEA}; border-radius: 12px; padding: 10px 12px 4px; margin-bottom: 4px;
+  background: #fff; }}
+[class*="st-key-revac_"][class*="_wa"] {{ border-color: {AMARILLO}; background: #FFFBF3; }}
+[class*="st-key-revac_"] [data-testid="stTextInput"] input {{ font-weight: 700; color: {AZUL}; font-size: 15px; }}
+.rev-txt {{ font-size: 13.5px; color: #3D5A6E; line-height: 1.5; margin: 0; max-height: 9.5em; overflow-y: auto; }}
+.rev-txt b {{ color: {AZUL}; }}
+.st-key-rev_acciones {{ justify-content: flex-end; position: sticky; bottom: 0; background: #fff; padding: 10px 0;
+  border-top: 1px solid {LINEA}; z-index: 5; }}
 .lm-lista {{ margin: 2px 0 6px; }}
 .lm-mes {{ display: flex; align-items: center; gap: 10px; margin: 16px 0 2px; font-size: 13px; font-weight: 800;
   color: #2C6A8C; }}
@@ -3204,69 +3222,139 @@ def seccion_reclasificar():
             st.error(str(e))
 
 
+def _rev_elegir(acta_id: str):
+    st.session_state["rev_sel"] = acta_id
+
+
 def seccion_revision():
-    st.write("Actas cargadas que todavía **no ve el público**. Revise los acuerdos, corrija lo necesario y apruebe.")
+    """Bandeja de revisión: actas pendientes a la izquierda y el acta abierta a la derecha."""
     if PENDIENTES.empty:
         st.success("No hay actas pendientes de revisión.", icon=":material/task_alt:")
         return
-    opciones_t = [tz.SIN_CLASIFICAR] + [t.etiqueta for t in terminos]
-    for a in PENDIENTES.itertuples():
+    asig = _leer_asignaciones()
+    yo = quien()
+    mios = {c for c, u in asig.items() if u == yo}
+    pend = PENDIENTES.sort_values(["fecha", "canton"], ascending=[False, True])
+    f1, f2 = st.columns([3, 1.2], vertical_alignment="center")
+    f1.write(f"**{plural(len(pend), 'acta pendiente', 'actas pendientes')}**. Revise cada una y apruébela para que "
+             "el público la vea.")
+    if mios and f2.toggle("Solo mis cantones", key="rev_mios", value=False):
+        pend = pend[pend.canton.isin(mios)]
+        if pend.empty:
+            st.info("No hay actas pendientes de sus cantones.", icon=":material/task_alt:")
+            return
+    ids = list(pend.id)
+    if st.session_state.get("rev_sel") not in ids:
+        st.session_state["rev_sel"] = ids[0]
+    sel = st.session_state["rev_sel"]
+    n_acu = df_todos.groupby("acta_id").size()
+
+    col_q, col_a = st.columns([1, 3], gap="medium")
+    with col_q, st.container(key="rev_cola", gap="small"):
+        for a in pend.itertuples():
+            alerta = " ⚠" if (n_acu.get(a.id, 0) == 0 or not a.fecha or not a.canton) else ""
+            etq = (f"**{a.canton or 'Sin cantón'}** · {a.sesion or 's. n.'}  \n"
+                   f"{fecha_palabras(a.fecha) if a.fecha else 'sin fecha'} · {n_acu.get(a.id, 0)} acuerdos{alerta}")
+            st.button(etq, key=f"revq_{a.id}" + ("_on" if a.id == sel else ""), on_click=_rev_elegir,
+                      args=(a.id,), width="stretch", type="tertiary")
+    a = pend[pend.id == sel].iloc[0]
+    with col_a:
         ac = df_todos[df_todos.acta_id == a.id].sort_values("numero")
+        A_s = asis_todos[asis_todos.acta_id == a.id] if not asis_todos.empty else asis_todos
         mismas = actas_todas[(actas_todas.id != a.id) & (actas_todas.canton == a.canton) &
                              (actas_todas.fecha == a.fecha) & (a.fecha != "")]
-        titulo_exp = f"{a.canton} · {a.sesion or 's. n.'} · {a.fecha or 's. f.'} · {len(ac)} acuerdos"
-        with st.expander(("⚠️ " if len(mismas) else "") + titulo_exp, expanded=len(PENDIENTES) == 1):
-            subido = pd.to_datetime(a.creado, unit="s").strftime("%Y-%m-%d") if a.creado else ""
-            st.caption(f"Archivo: {a.archivo} · subido por {a.subido_por or '—'} el {subido}")
-            if len(mismas):
-                st.warning("Posible acta repetida: ya existe otra acta de este cantón con la misma fecha "
-                           f"({', '.join(mismas.archivo)}).", icon=":material/content_copy:")
-            tabla = ac[["id", "numero", "titulo", "tema", "subtema", "texto"]].copy()
-            tabla["clasificacion"] = [tz.SIN_CLASIFICAR if r.tema == tz.SIN_CLASIFICAR else
-                                      (f"{r.tema} > {r.subtema}" if r.subtema else r.tema) for r in tabla.itertuples()]
-            tabla["quitar"] = False
-            ops = opciones_t + [o for o in tabla.clasificacion.unique() if o not in opciones_t]
-            ed = st.data_editor(
-                tabla[["id", "quitar", "numero", "titulo", "clasificacion", "texto"]], hide_index=True,
-                width="stretch", key=f"rev_{a.id}", disabled=["id", "numero", "texto"],
-                column_config={"id": None, "quitar": st.column_config.CheckboxColumn("Quitar", help="No es un acuerdo"),
-                               "numero": "N.º", "titulo": st.column_config.TextColumn("Acuerdo", width="large"),
-                               "clasificacion": st.column_config.SelectboxColumn("Tema > Subtema", options=ops),
-                               "texto": st.column_config.TextColumn("Texto", width="large")})
-            st.markdown("**Asistencia de la sesión**")
+        sin_c = int((ac.tema == tz.SIN_CLASIFICAR).sum())
+        subido = pd.to_datetime(a.creado, unit="s").strftime("%d/%m/%Y") if a.creado else ""
+        st.markdown(f'<div class="rev-cab"><b>{esc(a.canton or "Sin cantón")} · {esc(a.sesion or "Sesión sin número")}'
+                    f'{" · " + esc(fecha_palabras(a.fecha)) if a.fecha else ""}</b>'
+                    f'<span>{esc(a.archivo)} · subida por {esc(a.subido_por or "—")} el {subido}</span></div>',
+                    unsafe_allow_html=True)
+        chequeos = [(bool(a.canton) and a.canton in CANTONES, "Cantón detectado", "Revise el cantón"),
+                    (bool(a.fecha) and bool(re.search(r"\d", a.sesion or "")), "Fecha y número de sesión",
+                     "Falta fecha o número"),
+                    (len(A_s) > 0, f"Asistencia ({len(A_s)} personas)", "Sin lista de asistencia"),
+                    (sin_c == 0, "Todos los acuerdos clasificados", f"{plural(sin_c, 'acuerdo', 'acuerdos')} sin clasificar"),
+                    (len(mismas) == 0, "No está repetida", "Posible acta repetida"),
+                    (len(ac) > 0, f"{plural(len(ac), 'acuerdo', 'acuerdos')}", "No se detectaron acuerdos")]
+        st.markdown('<div class="rev-chk">' + "".join(
+            f'<span class="{"ok" if ok else "wa"}">{"✓" if ok else "!"} {esc(t_ok if ok else t_mal)}</span>'
+            for ok, t_ok, t_mal in chequeos) + "</div>", unsafe_allow_html=True)
+        if len(mismas):
+            st.warning(f"Ya existe otra acta de {a.canton} con la misma fecha: {', '.join(mismas.archivo)}.",
+                       icon=":material/content_copy:")
+        if not a.fecha or not re.search(r"\d", a.sesion or ""):
+            with st.expander("Corregir número o fecha de la sesión", icon=":material/edit_calendar:", expanded=True):
+                e1, e2, e3 = st.columns([2, 1.3, 0.8], vertical_alignment="bottom")
+                ses_n = e1.text_input("Sesión", value=a.sesion or "", key=f"rv_ses_{a.id}",
+                                      placeholder="Ordinaria 12-2026")
+                fec_n = e2.text_input("Fecha", value=a.fecha or "", key=f"rv_fec_{a.id}", placeholder="2026-03-02")
+                if e3.button("Guardar", key=f"rv_sesg_{a.id}", width="stretch"):
+                    if fec_n and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", fec_n.strip()):
+                        st.error("La fecha debe tener la forma AAAA-MM-DD.")
+                    else:
+                        almacen.cambiar_sesion(a.id, ses_n.strip(), fec_n.strip() or None)
+                        st.rerun()
+
+        opciones_t = [tz.SIN_CLASIFICAR] + [t.etiqueta for t in terminos]
+        clasif = {}
+        for r in ac.itertuples():
+            actual = tz.SIN_CLASIFICAR if r.tema == tz.SIN_CLASIFICAR else (
+                f"{r.tema} > {r.subtema}" if r.subtema else r.tema)
+            ops = opciones_t if actual in opciones_t else opciones_t + [actual]
+            clasif[r.id] = actual
+            alerta = r.tema == tz.SIN_CLASIFICAR
+            with st.container(key=f"revac_{r.id}" + ("_wa" if alerta else ""), gap="small"):
+                st.text_input("Título", value=r.titulo, key=f"rv_t_{r.id}", label_visibility="collapsed")
+                texto = str(r.texto or "")
+                st.markdown(f'<div class="rev-txt"><b>N.º {esc(r.numero or "s. n.")}</b> · {esc(texto)}'
+                            f'{" · <i>" + esc(r.votacion) + "</i>" if r.votacion else ""}</div>',
+                            unsafe_allow_html=True)
+                k1, k2 = st.columns([3, 1], vertical_alignment="center")
+                k1.selectbox("Tema", ops, index=ops.index(actual), key=f"rv_c_{r.id}", label_visibility="collapsed")
+                k2.checkbox("No es un acuerdo", key=f"rv_q_{r.id}")
+        with st.expander(f"Asistencia de la sesión ({len(A_s)} personas)", icon=":material/groups:"):
             st.caption("Revise nombres, cargos y estados. Puede agregar o borrar filas.")
             asis_ed, asis_orig = editor_asistencia(a.id, f"rev_asis_{a.id}")
-            b1, b2, b3 = st.columns(3)
-            aprobar = b1.button("Aprobar y publicar", key=f"apr_{a.id}", type="primary", width="stretch",
-                                icon=":material/check_circle:")
-            guardar = b2.button("Guardar cambios", key=f"gua_{a.id}", width="stretch", icon=":material/save:")
-            rechazar = b3.button("Rechazar y borrar", key=f"rec_{a.id}", width="stretch", icon=":material/delete:")
-            if aprobar or guardar:
-                orig = tabla.set_index("id")
-                quitar = ed[ed.quitar].id.tolist()
-                for r in ed[~ed.quitar].itertuples():
-                    if r.clasificacion != orig.at[r.id, "clasificacion"]:
-                        t_n, _, s_n = r.clasificacion.partition(" > ")
-                        almacen.cambiar_tema(r.id, t_n, s_n)
-                    if r.titulo != orig.at[r.id, "titulo"]:
-                        almacen.cambiar_titulo(r.id, r.titulo)
+
+        with st.container(key="rev_acciones", horizontal=True, gap="small"):
+            rechazar = st.button("Rechazar y borrar", key=f"rec_{a.id}", icon=":material/delete:")
+            guardar = st.button("Guardar cambios", key=f"gua_{a.id}", icon=":material/save:")
+            aprobar = st.button("Aprobar y siguiente" if len(ids) > 1 else "Aprobar y publicar", key=f"apr_{a.id}",
+                                type="primary", icon=":material/check_circle:")
+        if aprobar or guardar:
+            quitar = [r.id for r in ac.itertuples() if st.session_state.get(f"rv_q_{r.id}")]
+            for r in ac.itertuples():
+                if r.id in quitar:
+                    continue
+                nueva = st.session_state.get(f"rv_c_{r.id}", clasif[r.id])
+                if nueva != clasif[r.id]:
+                    t_n, _, s_n = nueva.partition(" > ")
+                    almacen.cambiar_tema(r.id, t_n, s_n)
+                tit = (st.session_state.get(f"rv_t_{r.id}") or "").strip()
+                if tit and tit != r.titulo:
+                    almacen.cambiar_titulo(r.id, tit)
+            if quitar:
                 almacen.borrar_acuerdos(quitar, a.id)
-                guardar_si_cambio(a.id, asis_ed, asis_orig)
-                if aprobar:
-                    almacen.aprobar_acta(a.id, quien())
-                    almacen.registrar(quien(), "Aprobó acta", f"{a.archivo} · {a.canton} · {len(ed) - len(quitar)} acuerdos")
-                else:
-                    almacen.registrar(quien(), "Editó acta en revisión", f"{a.archivo} · {len(quitar)} acuerdos quitados")
+            guardar_si_cambio(a.id, asis_ed, asis_orig)
+            if aprobar:
+                almacen.aprobar_acta(a.id, quien())
+                almacen.registrar(quien(), "Aprobó acta", f"{a.archivo} · {a.canton} · {len(ac) - len(quitar)} acuerdos")
+                resto_ids = [x for x in ids if x != a.id]
+                st.session_state["rev_sel"] = resto_ids[0] if resto_ids else None
+                st.toast(f"Acta de {a.canton} publicada.", icon=":material/check_circle:")
+            else:
+                almacen.registrar(quien(), "Editó acta en revisión", f"{a.archivo} · {len(quitar)} acuerdos quitados")
+                st.toast("Cambios guardados.", icon=":material/save:")
+            st.rerun()
+        if rechazar:
+            st.session_state[f"conf_rec_{a.id}"] = True
+        if st.session_state.get(f"conf_rec_{a.id}"):
+            st.error("¿Seguro? Se borrarán el acta y todos sus acuerdos.")
+            if st.button("Sí, borrar", key=f"si_rec_{a.id}"):
+                almacen.borrar_acta(a.id)
+                almacen.registrar(quien(), "Rechazó acta", f"{a.archivo} · {a.canton}")
+                st.session_state.pop(f"conf_rec_{a.id}", None)
                 st.rerun()
-            if rechazar:
-                st.session_state[f"conf_rec_{a.id}"] = True
-            if st.session_state.get(f"conf_rec_{a.id}"):
-                st.error("¿Seguro? Se borrarán el acta y todos sus acuerdos.")
-                if st.button("Sí, borrar", key=f"si_rec_{a.id}"):
-                    almacen.borrar_acta(a.id)
-                    almacen.registrar(quien(), "Rechazó acta", f"{a.archivo} · {a.canton}")
-                    st.session_state.pop(f"conf_rec_{a.id}", None)
-                    st.rerun()
 
 
 def seccion_calidad():
@@ -4263,7 +4351,12 @@ def pagina_admin():
     secciones += [("Calidad y visitas", _calidad_y_visitas), ("Tesauro", _tesauro_y_reclasificar)]
     if puede("usuarios"):
         secciones.append(("Usuarios y bitácora", _usuarios_y_bitacora))
-    sub = st.tabs([n for n, _ in secciones])
+    nombres = [n for n, _ in secciones]
+    actual = st.session_state.get("tab_admin")
+    if actual and actual not in nombres:  # «Revisión (2)» pasa a «Revisión (1)»: se queda en la misma pestaña
+        st.session_state["tab_admin"] = next((n for n in nombres if n.split(" (")[0] == actual.split(" (")[0]),
+                                             nombres[0])
+    sub = st.tabs(nombres, key="tab_admin", on_change="rerun")
     for pestana, (_, funcion) in zip(sub, secciones):
         with pestana:
             funcion()
