@@ -14,7 +14,8 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import cm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import (KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle)
+from reportlab.platypus import (CondPageBreak, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table,
+                                TableStyle)
 
 ASSETS = Path(__file__).parent / "assets"
 AZUL, VERDE, AMARILLO, NARANJA, AIRE = (colors.HexColor(c) for c in
@@ -78,8 +79,75 @@ def _fecha_larga(f: str) -> str:
         return f or "s. f."
 
 
+NO_OBLIGATORIOS = {"Alcaldía", "Vicealcaldía"}
+GRUPOS = [("Regiduría propietaria", "regidurías propietarias", "Regidurías propietarias"),
+          ("Regiduría suplente", "regidurías suplentes", "Regidurías suplentes"),
+          ("Sindicatura propietaria", "sindicaturas propietarias", "Sindicaturas propietarias"),
+          ("Sindicatura suplente", "sindicaturas suplentes", "Sindicaturas suplentes")]
+
+
+def _color_pct(p: float):
+    return VERDE if p >= 0.8 else (AMARILLO if p >= 0.6 else NARANJA)
+
+
+def _seccion_asistencia(R: pd.DataFrame, ses: int, ancho: float) -> list:
+    """Cifras por grupo y una fila por persona con su barra y porcentaje. La alcaldía va aparte."""
+    h = [CondPageBreak(9 * cm), Paragraph("Asistencia al concejo municipal", E["h2"]),
+         Paragraph(f"{ses} sesiones con lista de asistencia. Presente incluye a suplentes que sustituyeron a una "
+                   "persona propietaria. La alcaldía y la vicealcaldía no están obligadas a asistir.", E["pequeno"]),
+         Spacer(1, 6)]
+    # Cifras por grupo
+    cifras = []
+    for cargo, etq, _ in GRUPOS:
+        g = R[R.cargo == cargo]
+        if len(g) and g.sesiones.sum():
+            cifras.append((f"{round(100 * g.presente.sum() / g.sesiones.sum())} %", etq))
+    if cifras:
+        cifras = cifras[:4]
+        t = Table([[Paragraph(n, E["kpi_n"]) for n, _ in cifras],
+                   [Paragraph(f"asistencia de {e}", E["kpi_t"]) for _, e in cifras]],
+                  colWidths=[ancho / len(cifras)] * len(cifras))
+        t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), AIRE), ("LEFTPADDING", (0, 0), (-1, -1), 10),
+                               ("TOPPADDING", (0, 0), (-1, 0), 9), ("BOTTOMPADDING", (0, -1), (-1, -1), 9),
+                               ("LINEAFTER", (0, 0), (-2, -1), 3, colors.white)]))
+        h += [t, Spacer(1, 8)]
+    ancho_barra = ancho * 0.3
+    estilo_g = ParagraphStyle("ga", parent=E["pequeno"], fontName=FB, textColor=VERDE, fontSize=8.5)
+
+    def tabla(filas):
+        t = Table(filas, colWidths=[ancho * 0.48, ancho_barra + 8, ancho * 0.22 - 8])
+        t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LINEBELOW", (0, 0), (-1, -1), 0.4, LINEA),
+                               ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                               ("LEFTPADDING", (0, 0), (-1, -1), 2)]))
+        return t
+    for cargo, _, titulo in GRUPOS:
+        g = R[R.cargo == cargo].sort_values("pct", ascending=False)
+        if g.empty:
+            continue
+        filas = []
+        for r in g.itertuples():
+            d = Drawing(ancho_barra, 10)
+            d.add(Rect(0, 1, ancho_barra, 8, fillColor=AIRE, strokeColor=None, rx=3, ry=3))
+            d.add(Rect(0, 1, max(ancho_barra * r.pct, 2), 8, fillColor=_color_pct(r.pct), strokeColor=None,
+                       rx=3, ry=3))
+            nota = f" <font color='#5A7184'>· {escape(r.nota)}</font>" if r.nota else ""
+            filas.append([Paragraph(f"{escape(r.persona)}{nota}", E["p"]), d,
+                          Paragraph(f"<b>{round(100 * r.pct)} %</b> <font color='#5A7184'>· {r.presente} de "
+                                    f"{r.sesiones}</font>", E["p"])])
+        h.append(KeepTogether([Paragraph(titulo.upper(), estilo_g), tabla(filas), Spacer(1, 6)]))
+    al = R[R.cargo.isin(NO_OBLIGATORIOS)]
+    if len(al):
+        filas = [[Paragraph(f"{escape(r.persona)} <font color='#5A7184'>· {escape(r.cargo)}</font>", E["p"]), "",
+                  Paragraph(f"<font color='#5A7184'>asistió a {r.presente} de {r.sesiones}</font>", E["p"])]
+                 for r in al.itertuples()]
+        h.append(KeepTogether([Paragraph("ALCALDÍA Y VICEALCALDÍA · ASISTENCIA NO OBLIGATORIA", estilo_g),
+                               tabla(filas)]))
+    return h
+
+
 def generar(canton: str, provincia: str, P: pd.DataFrame, resto: pd.DataFrame, periodo: str,
-            colores_tema: dict, analisis: str | None = None, incluir_acuerdos: bool = False) -> bytes:
+            colores_tema: dict, analisis: str | None = None, incluir_acuerdos: bool = False,
+            asistencia: pd.DataFrame | None = None, sesiones_asistencia: int = 0) -> bytes:
     buf = io.BytesIO()
     W, H = letter
     margen = 1.8 * cm
@@ -206,6 +274,10 @@ def generar(canton: str, provincia: str, P: pd.DataFrame, resto: pd.DataFrame, p
                 d.add(String(i * paso + paso / 2, 4, f"{MESES[int(mm) - 1]} {a[2:]}", fontName=F, fontSize=7,
                              fillColor=GRIS, textAnchor="middle"))
         h.append(KeepTogether([titulo_mes, d]))
+
+    # Asistencia de las personas integrantes del concejo
+    if asistencia is not None and len(asistencia):
+        h += _seccion_asistencia(asistencia, sesiones_asistencia, ancho)
 
     # Análisis con IA (si se generó en la aplicación)
     if analisis:

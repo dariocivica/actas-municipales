@@ -2319,6 +2319,16 @@ def _adelanto(t, n: int = 190) -> str:
     return (t[:n].rsplit(" ", 1)[0] + "… ") if len(t) > n else (t + " " if t else "")
 
 
+def asistencia_informe(canton: str, anio: str) -> dict:
+    """Resumen de asistencia por persona para el informe en PDF."""
+    A = ASIS[ASIS.canton == canton]
+    if anio != "Todos":
+        A = A[A.anio == anio]
+    if A.empty:
+        return {}
+    return {"asistencia": resumen_asistencia(A), "sesiones_asistencia": int(A.acta_id.nunique())}
+
+
 def elegir_canton(c):
     st.session_state["canton_elegido"] = c
     st.session_state["anio_canton"] = "Todos"
@@ -2405,7 +2415,6 @@ def pagina_canton():
             st.session_state["tab_canton"] = TAB_RES
         t_res, t_asis, t_acu = st.tabs([TAB_RES, TAB_ASIS, TAB_ACU], key="tab_canton", on_change="rerun")
         with t_res:
-            ultima_sesion(P, elegido)
             c1, c2 = st.columns([1.15, 1], gap="medium")
             with c1, st.container(border=True, height="stretch"):
                 titulo_ayuda("Temas del cantón",
@@ -2430,6 +2439,7 @@ def pagina_canton():
                              "Cuántos acuerdos tomó el concejo de este cantón cada mes. Con «Ver un tema» puede ver solo "
                              "los acuerdos de un tema.")
                 linea_tiempo(P, "canton")
+            ultima_sesion(P, elegido)
         with t_asis:
             seccion_asistencia(elegido, anio, P.acta_id.nunique())
         with t_acu:
@@ -2454,7 +2464,8 @@ def pagina_canton():
                         st.session_state[clave_inf] = informe.generar(
                             elegido, provincia_de(elegido), P, resto,
                             f"Año {anio}" if anio != "Todos" else "Todos los años cargados",
-                            COLOR_TEMA, st.session_state.get(f"ia_perfil_{elegido}_{anio}"), incluir_acuerdos=con_lista)
+                            COLOR_TEMA, st.session_state.get(f"ia_perfil_{elegido}_{anio}"), incluir_acuerdos=con_lista,
+                            **asistencia_informe(elegido, anio))
                 if st.session_state.get(clave_inf):
                     ci2.download_button("Descargar PDF", st.session_state[clave_inf], f"Informe acuerdos {elegido}.pdf",
                                         "application/pdf", type="primary", width="stretch", icon=":material/download:",
@@ -2476,7 +2487,8 @@ def pagina_canton():
                             act_c = act_c[act_c.fecha.str[:4] == anio]
                         pdf = informe.generar(elegido, provincia_de(elegido), P, resto,
                                               f"Año {anio}" if anio != "Todos" else "Todos los años cargados", COLOR_TEMA,
-                                              st.session_state.get(f"ia_perfil_{elegido}_{anio}"), incluir_acuerdos=False)
+                                              st.session_state.get(f"ia_perfil_{elegido}_{anio}"), incluir_acuerdos=False,
+                                              **asistencia_informe(elegido, anio))
                         b = io.BytesIO()
                         with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
                             z.writestr(f"Acuerdos {elegido}.xlsx", _excel({"Acuerdos": P[cols_a]}))
