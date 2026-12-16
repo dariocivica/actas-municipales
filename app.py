@@ -222,6 +222,24 @@ details.acu summary::-webkit-details-marker {{ display: none; }}
 .acu-tit {{ color: {AZUL}; font-size: 16px; font-weight: 700; line-height: 1.35; }}
 .acu-cuerpo p {{ color: #3D5A6E; font-size: 15px; line-height: 1.55; margin: 10px 0 6px; }}
 .acu-pie {{ color: {GRIS_TEXTO}; font-size: 12px; }}
+.acu-adel {{ color: #3D5A6E; font-size: 14px; line-height: 1.5; margin-top: 4px; }}
+.acu-adel b {{ color: #2C6A8C; font-weight: 600; font-size: 13px; white-space: nowrap; }}
+details.acu[open] .acu-adel {{ display: none; }}
+.st-key-idx_acu {{ gap: 0; border-right: 1px solid {LINEA}; padding-right: 10px; }}
+.st-key-idx_acu [data-testid="stButton"] button {{ justify-content: flex-start; width: 100%; min-height: 0;
+  padding: 5px 9px; border-radius: 9px; border: 0; background: transparent; color: #33475B; }}
+.st-key-idx_acu [data-testid="stButton"] button > div {{ justify-content: flex-start; width: 100%; }}
+.st-key-idx_acu [data-testid="stButton"] button p {{ font-size: 14px; text-align: left; }}
+.st-key-idx_acu [data-testid="stButton"] button:hover {{ background: {AIRE}; color: {AZUL}; }}
+.st-key-idx_acu [class*="st-key-idxt_"] button p {{ font-weight: 800; color: {AZUL}; font-size: 13px; }}
+.st-key-idx_acu [class*="st-key-idxt_"] {{ margin-top: 8px; }}
+.st-key-idx_acu [class*="_on"] button {{ background: #FBE6DC !important; }}
+.st-key-idx_acu [class*="_on"] button p {{ color: #7A2E10 !important; font-weight: 700; }}
+.acu-head .t1 {{ font-size: 13px; font-weight: 700; }}
+.acu-head .t2 {{ font-size: 22px; font-weight: 800; color: {AZUL}; line-height: 1.2; }}
+.acu-head .t3 {{ font-size: 13px; color: {GRIS_TEXTO}; margin: 2px 0 8px; }}
+.st-key-idx_movil {{ display: none; }}
+@media (max-width: 640px) {{ .st-key-idx_acu {{ display: none; }} .st-key-idx_movil {{ display: block; }} }}
 .acu-pie .vot {{ margin-left: 6px; }}
 .dif-tit {{ color: {GRIS_TEXTO}; font-size: 13px; margin: 8px 0 4px; }}
 .dif-tit b {{ color: {AZUL}; }}
@@ -1765,7 +1783,7 @@ def tarjetas_subtemas(D, canton: str, por_tarjeta: int = 5):
                 def fila(nombre, cant, j, _tema=tema, _color=color, _mayor=mayor):
                     gris = nombre == "Sin subtema"
                     st.button(f"{nombre}  ·  {cant}", key=f"subb_{k}_{j}", type="tertiary", width="stretch",
-                              on_click=ir_a_acuerdos, args=(canton, _tema, "" if gris else nombre),
+                              on_click=ir_a_acuerdos, args=(canton, _tema, SIN_SUB if gris else nombre),
                               help=f"Ver los {cant} acuerdos")
                     st.html(f'<div class="sub-b"><i style="width:{max(4, round(100 * cant / _mayor))}%;'
                             f'background:{"#B8C4CC" if gris else _color}"></i></div>')
@@ -1811,43 +1829,99 @@ def es_dividida(v) -> bool:
     return bool(re.search(r"\bmayoria\b|votos? en contra de\b", norm(t)))
 
 
-def filtros_acuerdos(P, canton: str):
-    """Buscador y filtros de la pestaña Acuerdos. Devuelve los acuerdos filtrados."""
+SIN_SUB = "__sin__"
+
+
+def buscador_acuerdos(P, canton: str):
+    """Buscador de acuerdos: índice de temas y subtemas a la izquierda, acuerdos con adelanto a la derecha."""
     kq, kt, ks, kf, kd = (f"af_q_{canton}", f"af_tema_{canton}", f"af_sub_{canton}", f"af_firme_{canton}",
                           f"af_fecha_{canton}")
-    temas = [t for t in P.tema.value_counts().index if t != tz.SIN_CLASIFICAR]
-    if st.session_state.get(kt) not in temas:
-        st.session_state[kt] = None
-    c1, c2 = st.columns([3, 1.3], vertical_alignment="center")
-    q = c1.text_input("Buscar en los acuerdos", key=kq, placeholder="Buscar una palabra: camino, beca, patente…",
+
+    def elegir(t, sub):
+        st.session_state[kt], st.session_state[ks] = t, sub
+        st.session_state.pop(f"acu_{canton}_n", None)
+
+    c1, c2 = st.columns([3, 1.1], vertical_alignment="center")
+    q = c1.text_input("Buscar en los acuerdos", key=kq, placeholder="Buscar en los acuerdos: comisión, beca, camino…",
                       label_visibility="collapsed", icon=":material/search:")
     firme = c2.toggle("Solo en firme", key=kf)
-    tema = st.pills("Tema", temas, key=kt, label_visibility="collapsed")
-    sub = None
-    if tema:
-        subs = [x for x in P[P.tema == tema].subtema.fillna("").value_counts().index if x]
-        if st.session_state.get(ks) not in subs:
-            st.session_state[ks] = None
-        if subs:
-            sub = st.pills("Subtema", subs, key=ks, label_visibility="collapsed")
     fecha = st.session_state.get(kd, "")
-    R = P
+    B = P
     if fecha:
-        R = R[R.fecha == fecha]
-        b1, _ = st.columns([2, 3])
-        b1.button(f"Sesión del {fecha_palabras(fecha)}  ✕", key=f"af_quitar_f_{canton}", type="secondary",
-                  on_click=lambda: st.session_state.update({kd: ""}))
-    if tema:
-        R = R[R.tema == tema]
-    if sub:
-        R = R[R.subtema == sub]
+        B = B[B.fecha == fecha]
     if firme:
-        R = R[R.firme.astype(bool)]
+        B = B[B.firme.astype(bool)]
     if q:
         nq = norm(q)
-        R = R[(R.titulo.fillna("") + " " + R.texto.fillna("")).map(norm).str.contains(nq, regex=False)]
-    st.caption(f"{plural(len(R), 'acuerdo', 'acuerdos')}" + ("" if len(R) == len(P) else f" de {len(P)}"))
-    return R
+        B = B[(B.titulo.fillna("") + " " + B.texto.fillna("")).map(norm).str.contains(nq, regex=False)]
+    B = B.assign(_sub=B.subtema.fillna("").replace("", SIN_SUB))
+    tema, sub = st.session_state.get(kt), st.session_state.get(ks)
+    temas = [t for t in B.tema.value_counts().index if t != tz.SIN_CLASIFICAR]
+    if tz.SIN_CLASIFICAR in set(B.tema):
+        temas.append(tz.SIN_CLASIFICAR)
+    if tema not in temas:
+        tema, sub = None, None
+    if sub and not ((B.tema == tema) & (B._sub == sub)).any():
+        sub = None
+
+    # Lista de opciones (para la computadora y para el teléfono)
+    opciones = [("Todos los acuerdos", None, None, len(B))]
+    for t in temas:
+        g = B[B.tema == t]
+        opciones.append((t, t, None, len(g)))
+        vc = g._sub.value_counts()
+        vc = pd.concat([vc.drop(SIN_SUB, errors="ignore"), vc.reindex([SIN_SUB]).dropna()]).astype(int)
+        for sb, n in vc.items():
+            if t == tz.SIN_CLASIFICAR:
+                break
+            opciones.append(("Sin subtema" if sb == SIN_SUB else sb, t, sb, n))
+
+    col_i, col_l = st.columns([1, 2.4], gap="medium")
+    with col_i, st.container(key="idx_acu"):
+        for k, (etq, t, sb, n) in enumerate(opciones):
+            activo = (t == tema and sb == sub)
+            es_tema = t is not None and sb is None
+            clave = (f"idxt_{k}" if es_tema else f"idxs_{k}") + ("_on" if activo else "")
+            texto = f"{etq}  ·  {n}"
+            if es_tema:
+                texto = f"{etq.upper()}  ·  {n}"
+            st.button(texto, key=clave, on_click=elegir, args=(t, sb), type="tertiary")
+    with col_l:
+        with st.container(key="idx_movil"):
+            etiquetas = [("\u2003— " if sb else ("" if t is None else "■ ")) + f"{etq} ({n})"
+                         for etq, t, sb, n in opciones]
+            actual = next((e for e, (_, t, sb, _) in zip(etiquetas, opciones) if t == tema and sb == sub),
+                          etiquetas[0])
+            elegido_m = st.selectbox("Escoger tema o subtema", etiquetas, index=etiquetas.index(actual),
+                                     key=f"idxm_{canton}_{tema}_{sub}")
+            if elegido_m != actual:
+                _, t, sb, _ = opciones[etiquetas.index(elegido_m)]
+                elegir(t, sb)
+                st.rerun()
+        R = B
+        if tema:
+            R = R[R.tema == tema]
+        if sub:
+            R = R[R._sub == sub]
+        color = color_tema(tema) if tema else AZUL
+        titulo = ("Sin subtema" if sub == SIN_SUB else sub) if sub else (tema or "Todos los acuerdos")
+        arriba = tema if sub else ("Tema" if tema else canton)
+        fechas = R.fecha.dropna()
+        fechas = fechas[fechas != ""]
+        rango = ""
+        if len(fechas):
+            f1, f2 = fecha_palabras(fechas.min()), fecha_palabras(fechas.max())
+            rango = f" · {f2}" if f1 == f2 else f" · del {f1} al {f2}"
+        st.markdown(f'<div class="acu-head"><div class="t1" style="color:{color}">{esc(arriba)}</div>'
+                    f'<div class="t2">{esc(titulo)}</div><div class="t3">{plural(len(R), "acuerdo", "acuerdos")}'
+                    f'{esc(rango)}</div></div>', unsafe_allow_html=True)
+        if fecha:
+            st.button(f"Sesión del {fecha_palabras(fecha)}  ✕", key=f"af_quitar_f_{canton}", type="secondary",
+                      on_click=lambda: st.session_state.update({kd: ""}))
+        if R.empty:
+            st.info("Ningún acuerdo coincide con la búsqueda.", icon=":material/search_off:")
+        else:
+            tarjetas_acuerdos(R.sort_values("fecha", ascending=False), clave=f"acu_{canton}", adelanto=True)
 
 
 def comparar_cantones(elegido: str, anio: str, lista_c: list):
@@ -2120,7 +2194,7 @@ def comparacion_pais(P, resto, txt_mas="Decide <b>más</b> que el país sobre",
     st.markdown(f'<div class="dif">{html}</div>', unsafe_allow_html=True)
 
 
-def tarjetas_acuerdos(P, clave: str, por_pagina: int = 8, mostrar_canton: bool = False):
+def tarjetas_acuerdos(P, clave: str, por_pagina: int = 8, mostrar_canton: bool = False, adelanto: bool = False):
     """Acuerdos como tarjetas: fecha en palabras, título, tema y estado. Al tocar se lee el texto completo."""
     n = st.session_state.get(f"{clave}_n", por_pagina)
     html = ""
@@ -2134,7 +2208,9 @@ def tarjetas_acuerdos(P, clave: str, por_pagina: int = 8, mostrar_canton: bool =
         html += (f'<details class="acu"><summary><div class="acu-cab"><span class="fecha">{esc(fecha)}</span>'
                  f'<span class="tema" style="background:{color_tema(r.tema)}1F;color:{AZUL}">'
                  f'<i style="background:{color_tema(r.tema)}"></i>{esc(tema_t)}</span>{firme}</div>'
-                 f'<div class="acu-tit">{esc(r.titulo)}</div></summary>'
+                 f'<div class="acu-tit">{esc(r.titulo)}</div>'
+                 + (f'<div class="acu-adel">{esc(_adelanto(r.texto))}<b>Leer completo</b></div>' if adelanto else "")
+                 + '</summary>'
                  f'<div class="acu-cuerpo"><p>{esc(r.texto or "Sin texto.")}</p>'
                  f'<div class="acu-pie">{esc(r.sesion or "")} · Acuerdo {esc(r.numero or "s. n.")} {votacion}</div>'
                  f'</div></details>')
@@ -2144,6 +2220,11 @@ def tarjetas_acuerdos(P, clave: str, por_pagina: int = 8, mostrar_canton: bool =
                      icon=":material/expand_more:"):
             st.session_state[f"{clave}_n"] = n + por_pagina * 2
             st.rerun()
+
+
+def _adelanto(t, n: int = 190) -> str:
+    t = re.sub(r"\s+", " ", str(t or "")).strip()
+    return (t[:n].rsplit(" ", 1)[0] + "… ") if len(t) > n else (t + " " if t else "")
 
 
 def elegir_canton(c):
@@ -2261,14 +2342,7 @@ def pagina_canton():
         with t_asis:
             seccion_asistencia(elegido, anio, P.acta_id.nunique())
         with t_acu:
-            titulo_ayuda("Acuerdos del cantón",
-                         "Busque por palabra o escoja un tema y un subtema. Toque un acuerdo para leer su texto "
-                         "completo, la sesión y la votación.")
-            R = filtros_acuerdos(P, elegido)
-            if R.empty:
-                st.info("Ningún acuerdo coincide con la búsqueda.", icon=":material/search_off:")
-            else:
-                tarjetas_acuerdos(R.sort_values("fecha", ascending=False), clave=f"acu_{elegido}")
+            buscador_acuerdos(P, elegido)
         with t_cmp:
             comparar_cantones(elegido, anio, lista_c)
         with t_comp:
