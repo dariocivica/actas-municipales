@@ -2947,82 +2947,53 @@ def seccion_cargar():
                                 help="Sirve para las actas que subió antes de que existiera la asistencia. "
                                      "Los acuerdos no se duplican. Revise el resultado en la pestaña «Corregir asistencia».")
     if st.button("Procesar actas", type="primary", disabled=not archivos or not terminos, icon=":material/auto_awesome:"):
-        import hashlib
-        encoladas = 0
-        for f in archivos:
-            datos_f = f.getvalue()
-            huella = hashlib.sha256(datos_f).hexdigest()
-            previa = almacen.acta_por_huella(huella)
-            if previa and solo_asis:
-                caja = st.status(f"{f.name} — ya estaba cargada: leyendo solo la asistencia", expanded=False)
-                try:
-                    lista = extractor.solo_asistencia(f.name, datos_f)
-                    n_p = almacen.guardar_asistencia(previa["id"], lista) if lista else 0
-                    almacen.registrar(quien(), "Agregó asistencia a un acta", f"{f.name} · {n_p} personas")
-                    caja.update(label=(f"✅ {f.name}: asistencia agregada ({n_p} personas)" if n_p else
-                                       f"⚠️ {f.name}: no se encontró lista de asistencia"),
-                                state="complete")
-                except Exception as e:
-                    caja.update(label=f"❌ {f.name}: {e}", state="error")
-                continue
-            if previa:
-                cuando = pd.to_datetime(previa["creado"], unit="s").strftime("%Y-%m-%d") if previa["creado"] else ""
-                st.warning(f"**{f.name}** ya se había cargado ({previa['canton']}, {cuando}"
-                           f"{', por ' + previa['subido_por'] if previa['subido_por'] else ''}). No se volvió a procesar.",
-                           icon=":material/content_copy:")
-                almacen.registrar(quien(), "Intentó cargar un acta repetida", f.name)
-                continue
-            caja = st.status(f"{f.name}", expanded=False)
-            barra = caja.progress(0.0)
-
-            def avance(msg, p, _caja=caja, _barra=barra, _n=f.name):
-                _caja.update(label=f"{_n} — {msg}")
-                _barra.progress(min(max(p, 0.0), 1.0))
-            canton_f = "" if canton_dado.startswith("(") else canton_dado
-            try:
-                texto_f = extractor.extraer_texto(f.name, datos_f, avance)
-            except ia.CuotaAgotada:
-                caja.update(label=f"⏳ {f.name}: es un escaneo y la IA ya no tiene cuota hoy para leerlo. "
-                                  "Vuelva a subirlo mañana.", state="error")
-                continue
-            except Exception as e:
-                caja.update(label=f"❌ {f.name}: {e}", state="error")
-                continue
-            try:
-                if ia.cuota_agotada_hoy():
-                    raise ia.CuotaAgotada("sin cuota")
-                res = extractor.procesar_texto(f.name, texto_f, terminos, canton_f, avance)
-                estado = "publicada" if publicar_ya else "borrador"
-                almacen.guardar_acta(f.name, res, quien(), huella, estado)
-                almacen.registrar(quien(), "Cargó acta", f"{f.name} · {res['canton']} · {len(res['acuerdos'])} acuerdos"
-                                  f" · {'publicada' if publicar_ya else 'pendiente de revisión'}")
-                aviso = ""
-                if res["fecha"] and not actas_todas[(actas_todas.canton == res["canton"]) &
-                                                     (actas_todas.fecha == res["fecha"])].empty:
-                    aviso = " ⚠️ Ya hay otra acta de este cantón con la misma fecha: revise si es repetida."
-                caja.update(label=f"✅ {f.name}: {len(res['acuerdos'])} acuerdos · "
-                                  f"{len(res.get('asistencia', []))} en la asistencia · {res['canton']} "
-                                  f"{('· ' + res['fecha']) if res['fecha'] else ''}"
-                                  f"{'' if publicar_ya else ' · pendiente de aprobación'}{aviso}",
-                            state="complete")
-            except ia.CuotaAgotada:  # se guarda solo el texto y se lee solo cuando vuelva la cuota
-                if len(re.sub(r"\s", "", texto_f)) < 200:
-                    caja.update(label=f"❌ {f.name}: no se encontró texto en el archivo.", state="error")
-                    continue
-                almacen.encolar(f.name, texto_f, canton_f, huella, quien(), publicar_ya)
-                almacen.registrar(quien(), "Dejó un acta en la cola de lectura", f.name)
-                encoladas += 1
-                caja.update(label=f"⏳ {f.name}: se acabó la cuota de la IA de hoy. Quedó en la **cola de lectura** "
-                                  "y se leerá sola cuando se renueve.", state="complete")
-            except Exception as e:  # mostramos el error y seguimos con la siguiente acta
-                caja.update(label=f"❌ {f.name}: {e}", state="error")
-        if encoladas:
-            st.info(f"{encoladas} acta(s) quedaron en la cola de lectura. Se leerán automáticamente cuando se renueve "
-                    "la cuota gratuita (normalmente en la madrugada). No tiene que volver a subirlas.",
-                    icon=":material/schedule:")
+        lote = [(f.name, f.getvalue()) for f in archivos]
+        canton_f = "" if canton_dado.startswith("(") else canton_dado
+        cola.recibir(lote, canton_f, quien(), publicar_ya, solo_asis, terminos)
+        almacen.registrar(quien(), "Envió actas a procesar", f"{len(lote)} archivo(s)")
         st.session_state.subida_n = st.session_state.get("subida_n", 0) + 1
-        st.success("Proceso terminado." + ("" if publicar_ya else " Las actas quedaron en **Revisión**.") +
-                   " Los archivos originales se descartaron: solo se guardaron los acuerdos.")
+        st.session_state["carga_desde"] = _time_mod.time() - 5
+        st.rerun()
+    avance_carga()
+
+
+def avance_carga():
+    """Avance de las actas que se procesan en el servidor. Se actualiza solo mientras hay trabajo."""
+    activo = cola.trabajando()
+    desde = st.session_state.get("carga_desde", _time_mod.time() - 6 * 3600)
+
+    def dibujar():
+        yo = quien()
+        trabajando_ahora = cola.trabajando()
+        res = [r for r in cola.RESULTADOS if r["quien"] == yo and r["momento"] >= desde]
+        if activo and not trabajando_ahora:  # terminó: una recarga completa detiene la actualización automática
+            st.rerun(scope="app")
+        if not trabajando_ahora and not res:
+            return
+        with st.container(border=True, key="avance_carga"):
+            if trabajando_ahora:
+                prep = cola.ESTADO["preparando"]
+                ahora_txt = (f"Sacando el texto de **{prep[0]}**" if prep else
+                             f"La IA está leyendo **{cola.ESTADO['trabajando_en']}**" if cola.ESTADO["trabajando_en"]
+                             else "Preparando")
+                try:
+                    en_cola = len(almacen.cola_df())
+                except Exception:
+                    en_cola = 0
+                st.markdown(f":material/sync: **Procesando en el servidor.** {ahora_txt}"
+                            + (f" · {en_cola} en espera" if en_cola else "") + ".")
+                st.caption("Puede cerrar esta página, cambiar de pestaña o apagar la pantalla: el trabajo sigue. "
+                           "Al volver, aquí verá el resultado.")
+            else:
+                st.markdown(":material/task_alt: **Listo.** Resultado de sus últimas actas:")
+            iconos = {"ok": "✅", "error": "❌", "aviso": "⚠️", "cola": "⏳"}
+            for r in reversed(res[-30:]):
+                st.markdown(f"{iconos.get(r['tipo'], '•')} **{esc(r['archivo'])}** · {esc(r['mensaje'])}")
+            if not trabajando_ahora and res:
+                if st.button("Ocultar resultados", key="ocultar_res", type="tertiary"):
+                    st.session_state["carga_desde"] = _time_mod.time()
+                    st.rerun()
+    st.fragment(dibujar, run_every=4 if activo else None)()
 
 
 def panel_cola():
@@ -3031,11 +3002,7 @@ def panel_cola():
         enc = almacen.cola_df()
     except Exception:
         return
-    if cola.trabajando():
-        st.info(f"Leyendo actas de la cola en segundo plano"
-                f"{': ' + cola.ESTADO['trabajando_en'] if cola.ESTADO['trabajando_en'] else ''}. "
-                "Puede seguir usando la plataforma; las actas aparecerán en **Revisión**.", icon=":material/sync:")
-    if enc.empty:
+    if enc.empty or cola.trabajando():
         return
     with st.expander(f":material/schedule: {len(enc)} acta(s) en la cola de lectura", expanded=False):
         st.caption("Son actas que llegaron cuando ya no quedaba cuota gratuita de la IA. Se guardó solo su texto "
