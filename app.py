@@ -1672,6 +1672,22 @@ def _elegir_tema(clave_sel: str, temas: list):
         st.session_state["f_tema"] = t
 
 
+def cantones_de_provincia(prov: str, A):
+    """Con una provincia elegida, sus cantones como botones que llevan a «Mi cantón»."""
+    if prov == "Todas":
+        return
+    conteo = A.groupby("canton").size().sort_values(ascending=False)
+    if conteo.empty:
+        return
+    st.markdown(f"**Cantones de {prov}** · toque uno para ver su detalle")
+    with st.container(horizontal=True, gap="small", key="cantones_prov"):
+        for c, n in conteo.items():
+            if st.button(f"{c} · {n}", key=f"ir_cant_{c}", type="secondary", icon=":material/location_on:"):
+                st.session_state["canton_elegido"] = c
+                st.session_state["anio_canton"] = "Todos"
+                st.switch_page(PAGINA_CANTON, query_params={"canton": c})
+
+
 def filtros_explorar():
     """Filtros en «chips»: una línea delgada; cada chip abre su selector."""
     provs = ["Todas"] + [p for p in PROVINCIAS if p in set(df.provincia)]
@@ -1679,11 +1695,7 @@ def filtros_explorar():
     if st.session_state["f_prov"] not in provs:
         st.session_state["f_prov"] = "Todas"
     base_p = df if st.session_state["f_prov"] == "Todas" else df[df.provincia == st.session_state["f_prov"]]
-    opciones_cant = ["Todos"] + sorted(base_p.canton.unique(), key=norm)
-    if "f_cant" not in st.session_state:
-        st.session_state["f_cant"] = CANTON_URL if CANTON_URL in opciones_cant else "Todos"
-    if st.session_state["f_cant"] not in opciones_cant:
-        st.session_state["f_cant"] = "Todos"
+    st.session_state["f_cant"] = "Todos"  # el detalle de un cantón está en «Mi cantón»
     temas_op = ["Todos"] + sorted(df.tema.unique(), key=norm)
     if st.session_state.get("f_tema") not in temas_op:
         st.session_state["f_tema"] = "Todos"
@@ -1702,9 +1714,6 @@ def filtros_explorar():
         with st.popover(chip("Provincia", ss["f_prov"], "Todas"), icon=":material/map:",
                         type="primary" if ss["f_prov"] != "Todas" else "secondary"):
             st.selectbox("Provincia", provs, key="f_prov")
-        with st.popover(chip("Cantón", ss["f_cant"], "Todos"), icon=":material/location_on:",
-                        type="primary" if ss["f_cant"] != "Todos" else "secondary"):
-            st.selectbox("Cantón", opciones_cant, key="f_cant")
         with st.popover(chip("Tema", ss["f_tema"], "Todos"), icon=":material/sell:",
                         type="primary" if ss["f_tema"] != "Todos" else "secondary"):
             st.selectbox("Tema", temas_op, key="f_tema")
@@ -2168,6 +2177,7 @@ def pagina_explorar():
                          "mouse sobre un cantón para ver su tema principal. Con «Tema más frecuente» cada cantón "
                          "se pinta con el color de su tema principal.")
             mapa(A, alto=400)
+            cantones_de_provincia(prov, A)
     with st.container(border=True):
         titulo_ayuda("Acuerdos por mes",
                      "Cuántos acuerdos se tomaron cada mes. El número sobre cada barra es la cantidad. Con "
