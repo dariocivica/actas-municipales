@@ -3800,6 +3800,26 @@ ESTADOS_CAL = {  # símbolo, color de fondo, color de letra, nombre
 }
 
 
+def _leer_completos() -> dict:
+    """Cantones marcados a mano como «completos» (todas sus actas del año ya ingresadas). Clave: «Cantón|año»."""
+    try:
+        return json.loads(almacen.leer_config("cantones_completos") or "{}")
+    except (ValueError, TypeError):
+        return {}
+
+
+def _marcar_completo(canton: str, anio: str, marcar: bool, nota: str = ""):
+    comp = _leer_completos()
+    k = f"{canton}|{anio}"
+    if marcar:
+        comp[k] = {"por": quien(), "en": _time_mod.time(), "nota": nota}
+    else:
+        comp.pop(k, None)
+    almacen.guardar_config("cantones_completos", json.dumps(comp, ensure_ascii=False))
+    almacen.registrar(quien(), "Calendario: cantón completo" if marcar else "Calendario: quitó «completo»",
+                      f"{canton} · {anio}")
+
+
 def _leer_solicitadas() -> dict:
     try:
         return json.loads(almacen.leer_config("control_solicitadas") or "{}")
@@ -3923,12 +3943,14 @@ def seccion_calendario():
         return
     prep = control.preparar(actas_todas)
     anios = sorted({a for a in prep.anio_s if a}, reverse=True) or [str(pd.Timestamp.today().year)]
-    f1, f2, f3, f4 = st.columns([0.8, 1.4, 1.2, 1.3], vertical_alignment="bottom")
+    f1, f2, f3, f4, f5 = st.columns([0.8, 1.4, 1.2, 1.3, 1.2], vertical_alignment="bottom")
     anio = f1.selectbox("Año", anios, key="cal_anio")
     tipo = f2.segmented_control("Sesiones", ["Ordinaria", "Extraordinaria"], default="Ordinaria", key="cal_tipo",
                                 format_func=lambda t: t + "s") or "Ordinaria"
     prov = f3.selectbox("Provincia", ["Todas"] + list(PROVINCIAS), key="cal_prov")
     todos = f4.toggle("Incluir cantones sin actas", value=False, key="cal_todos")
+    ocultar_ok = f5.toggle("Ocultar completos", value=False, key="cal_ocultar_ok")
+    completos = _leer_completos()
 
     asig = _leer_asignaciones()
     numeracion_m = _leer_numeracion()
@@ -3955,8 +3977,12 @@ def seccion_calendario():
         filas_c = sorted({c for c in filas_c if asig.get(c) == yo} |
                          {c for c, u in asig.items() if u == yo and (prov == "Todas" or provincia_de(c) == prov)},
                          key=norm)
+    n_completos = sum(1 for c in filas_c if f"{c}|{anio}" in completos)
+    if ocultar_ok:
+        filas_c = [c for c in filas_c if f"{c}|{anio}" not in completos]
     if not filas_c:
-        st.info("No hay cantones con estos filtros.")
+        st.info("No hay cantones con estos filtros." if not ocultar_ok else
+                "Todos los cantones de esta vista están marcados como completos.", icon=":material/task_alt:")
         return
 
     hoy = _dt.date.today()
@@ -3998,7 +4024,7 @@ def seccion_calendario():
             elif k in solicitadas:
                 e, txt = "solicitada", "✉"
             elif (tipo == "Ordinaria" and inicio and col >= inicio and lunes[col] < lunes_actual):
-                e, txt = "falta", "!"
+                e, txt = ("no_existe", "—") if f"{c}|{anio}" in completos else ("falta", "!")
             else:
                 e, txt = "sin_datos", ""
             estados[(c, col)] = e
@@ -4012,6 +4038,7 @@ def seccion_calendario():
         fila["Avance"] = f"{sub} de {esp}" if esp else (str(sub) if sub else "—")
         fila["Sin fecha"] = int((Tc.semana.isna()).sum()) or ""
         fila["Responsable"] = nombres_u.get(asig.get(c, ""), asig.get(c, "")) or ""
+        fila["Completo"] = "✅" if f"{c}|{anio}" in completos else ""
         tot_sub += sub
         tot_esp += esp
         filas_vista.append(fila)
@@ -4021,7 +4048,8 @@ def seccion_calendario():
         ped = sum(1 for e in estados.values() if e == "solicitada")
         st.progress(tot_sub / tot_esp if tot_esp else 0.0,
                     text=f"**{tot_sub} de {tot_esp}** semanas con su acta ordinaria · **{pend}** por subir"
-                         + (f" ({ped} ya solicitadas)" if ped else ""))
+                         + (f" ({ped} ya solicitadas)" if ped else "")
+                         + f" · ✅ **{n_completos}** {'cantón completo' if n_completos == 1 else 'cantones completos'}")
     else:
         st.caption(f"{plural(tot_sub, 'mes', 'meses')} con extraordinarias subidas en {anio}. Las extraordinarias no tienen día fijo: "
                    "revise la columna «Números faltantes».")
@@ -4036,6 +4064,9 @@ def seccion_calendario():
         return [f"background-color:{ESTADOS_CAL[estados[(c, colv.name)]][1]};"
                 f"color:{ESTADOS_CAL[estados[(c, colv.name)]][2]};font-weight:700" for c in V["Cantón"]]
     cfg = {"Cantón": st.column_config.TextColumn("Cantón", pinned=True, width="medium"),
+           "Completo": st.column_config.TextColumn("Listo", pinned=True, width=50,
+                                                   help="✅ = quien ingresa las actas marcó que ya están todas las de "
+                                                        "este año. Toque el nombre del cantón para marcarlo."),
            "Responsable": st.column_config.TextColumn("Revisa", pinned=True, width="small"),
            "Avance": st.column_config.TextColumn("Avance", pinned=True, width="small"),
            "Numeración": st.column_config.TextColumn("Numeración", width="small",
@@ -4049,7 +4080,7 @@ def seccion_calendario():
         cfg[col] = st.column_config.TextColumn(etiqueta[col], width=54 if tipo == "Ordinaria" else 80)
     sel = st.dataframe(V.style.apply(pintar, axis=0), hide_index=True, width="stretch",
                        height=min(36 * len(V) + 40, 640),
-                       column_order=["Cantón", "Responsable", "Avance"] + columnas +
+                       column_order=["Cantón", "Completo", "Responsable", "Avance"] + columnas +
                                     ["Números faltantes", "Numeración", "Sin fecha"],
                        column_config=cfg, on_select="rerun", selection_mode="single-cell",
                        key=f"cal_{anio}_{tipo}_{prov}_{todos}_{solo_mios}")
@@ -4075,10 +4106,36 @@ def seccion_calendario():
 
     celdas = sel.selection.get("cells", []) if sel else []
     if not celdas:
-        st.caption("Toque un cuadro para ver su detalle o cambiarlo.")
+        st.caption("Toque un cuadro para ver su detalle o cambiarlo. Toque el **nombre de un cantón** para marcarlo "
+                   "como completo cuando ya ingresó todas sus actas del año.")
         return
     fila_i, col = celdas[0]
     if col not in columnas:
+        c = V.iloc[fila_i]["Cantón"]
+        k_c = f"{c}|{anio}"
+        with st.container(border=True, key="cal_detalle"):
+            fila_v = V.iloc[fila_i]
+            st.markdown(f"**{c} · {anio}** · ordinarias: {fila_v['Avance']}"
+                        + (f" · números faltantes: {fila_v['Números faltantes']}" if fila_v['Números faltantes'] else ""))
+            if k_c in completos:
+                d = completos[k_c]
+                st.success(f"Marcado como completo por {d.get('por', '—')} el "
+                           f"{_time_mod.strftime('%d/%m/%Y', _time_mod.localtime(d['en'])) if d.get('en') else '—'}"
+                           + (f" · {d['nota']}" if d.get("nota") else ""), icon=":material/task_alt:")
+                if st.button("Quitar la marca de completo", icon=":material/undo:", key=f"comp_q_{k_c}"):
+                    _marcar_completo(c, anio, False)
+                    st.rerun()
+            else:
+                if fila_v["Números faltantes"] or "!" in [fila_v.get(x) for x in columnas]:
+                    st.warning("Según el calendario todavía faltan sesiones. Márquelo como completo solo si "
+                               "confirmó que no hubo esas sesiones o que no se pueden conseguir.",
+                               icon=":material/warning:")
+                nota = st.text_input("Nota (opcional)", key=f"comp_nota_{k_c}",
+                                     placeholder="Ej.: confirmado con la secretaría del concejo")
+                if st.button(f"Marcar {c} como completo en {anio}", type="primary", icon=":material/task_alt:",
+                             key=f"comp_m_{k_c}"):
+                    _marcar_completo(c, anio, True, nota.strip())
+                    st.rerun()
         return
     c = V.iloc[fila_i]["Cantón"]
     e = estados[(c, col)]
