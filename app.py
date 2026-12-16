@@ -2175,10 +2175,12 @@ def pagina_explorar():
                      "actas cargadas.")
         linea_tiempo(A, "explorar")
     secciones_extra_explorar(A, anio)
-    with st.expander("Ver la tabla de cantones y temas", icon=":material/grid_on:"):
+    with st.container(border=True):
+        titulo_ayuda("Cantones y temas",
+                     "Cada celda indica cuántos acuerdos tomó un cantón sobre un tema. Mientras más oscura, más "
+                     "acuerdos. Los cantones van de más a menos acuerdos.")
         H = df if prov == "Todas" else df[df.provincia == prov]
         H = H if anio == "Todos" else H[H.anio == anio]
-        st.caption("Cada celda indica cuántos acuerdos tomó un cantón sobre un tema.")
         piv = pd.crosstab(H.canton, H.tema)
         temas_o = [t for t in piv.sum().sort_values(ascending=False).index if t != tz.SIN_CLASIFICAR]
         if tz.SIN_CLASIFICAR in piv.columns:
