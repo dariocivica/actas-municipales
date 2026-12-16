@@ -246,6 +246,20 @@ details.acu[open] .acu-adel {{ display: none; }}
 [class*="st-key-tsb_"] button p {{ font-size: 12.5px !important; color: #33475B; }}
 [class*="st-key-tsb_"] button:hover {{ border-color: #A9CCDA; }}
 [class*="st-key-tsb_"][class*="_on"] button p {{ color: #fff !important; font-weight: 700; }}
+.aa {{ font-family: Figtree, sans-serif; }}
+.aa-f {{ display: grid; grid-template-columns: minmax(140px, 1.2fr) 1fr 1fr 80px; gap: 16px; align-items: center;
+  padding: 8px 0; border-bottom: 1px solid {LINEA}; }}
+.aa-f:last-child {{ border-bottom: 0; }}
+.aa-h span {{ font-size: 12.5px; color: {GRIS_TEXTO}; font-weight: 700; }}
+.aa-t {{ display: flex; align-items: center; gap: 8px; color: {AZUL}; font-weight: 700; font-size: 14.5px; }}
+.aa-t i {{ width: 9px; height: 9px; border-radius: 50%; flex: none; }}
+.aa-b {{ height: 10px; background: {AIRE}; border-radius: 6px; overflow: hidden; margin-bottom: 3px; }}
+.aa-b i {{ display: block; height: 100%; border-radius: 6px; }}
+.aa-f > div span {{ font-size: 12.5px; color: {GRIS_TEXTO}; }}
+.aa-up, .aa-dn, .aa-eq {{ text-align: right; font-weight: 800; font-size: 13px; white-space: nowrap; }}
+.aa-up {{ color: #B4501F; }} .aa-dn {{ color: #2C6A8C; }} .aa-eq {{ color: {GRIS_TEXTO}; font-weight: 400; }}
+@media (max-width: 640px) {{ .aa-f {{ grid-template-columns: 1fr 1fr 1fr; gap: 8px; }}
+  .aa-t {{ grid-column: 1 / -1; }} .aa-h span:first-child {{ display: none; }} }}
 .lm-lista {{ margin: 2px 0 6px; }}
 .lm-mes {{ display: flex; align-items: center; gap: 10px; margin: 16px 0 2px; font-size: 13px; font-weight: 800;
   color: #2C6A8C; }}
@@ -2084,6 +2098,30 @@ def ir_a_busqueda(texto: str):
     st.switch_page(PAGINA_PREGUNTAR)
 
 
+def antes_ahora(Aa, Au, ant: str, ult: str, maximo: int = 8):
+    """Tabla «antes y ahora»: de cada 100 acuerdos, cuántos fueron de cada tema en cada año."""
+    fuera = (tz.SIN_CLASIFICAR, tz.TRAMITE)
+    pa = Aa[~Aa.tema.isin(fuera)].tema.value_counts(normalize=True) * 100
+    pu = Au[~Au.tema.isin(fuera)].tema.value_counts(normalize=True) * 100
+    suma = pu.add(pa, fill_value=0)
+    temas = suma[(pa.reindex(suma.index).fillna(0) >= 0.5) | (pu.reindex(suma.index).fillna(0) >= 0.5)] \
+        .sort_values(ascending=False).index[:maximo]
+    tope = max(pa.max() if len(pa) else 1, pu.max() if len(pu) else 1)
+    filas = ""
+    for t in temas:
+        a, u = pa.get(t, 0), pu.get(t, 0)
+        d = u - a
+        flecha = ('<span class="aa-up">▲ sube</span>' if d >= 2 else
+                  '<span class="aa-dn">▼ baja</span>' if d <= -2 else '<span class="aa-eq">= igual</span>')
+        filas += (f'<div class="aa-f"><span class="aa-t"><i style="background:{color_tema(t)}"></i>{esc(t)}</span>'
+                  f'<div><div class="aa-b"><i style="width:{100 * a / tope:.0f}%;background:#A9CCDA"></i></div>'
+                  f'<span>{round(a)} de cada 100</span></div>'
+                  f'<div><div class="aa-b"><i style="width:{100 * u / tope:.0f}%;background:{AZUL}"></i></div>'
+                  f'<span>{round(u)} de cada 100</span></div>{flecha}</div>')
+    st.markdown(f'<div class="aa"><div class="aa-f aa-h"><span>Tema</span><span>{ant}</span><span>{ult}</span>'
+                f'<span></span></div>{filas}</div>', unsafe_allow_html=True)
+
+
 def secciones_extra_explorar(A, anio: str):
     """Temas que ganan peso (año contra año). Solo aparece con dos años con suficientes acuerdos."""
     if anio != "Todos":
@@ -2095,12 +2133,9 @@ def secciones_extra_explorar(A, anio: str):
     ult, ant = validos.index[-1], validos.index[-2]
     with st.container(border=True):
         titulo_ayuda("¿Qué temas ganan peso?",
-                     f"Compara qué parte de los acuerdos ocupó cada tema en {ult} y en {ant}. «+8 puntos» quiere "
-                     "decir que el tema pasó a ocupar 8 puntos porcentuales más de los acuerdos. Se compara el "
-                     "peso y no la cantidad, porque no todos los años tienen las mismas actas cargadas.")
-        comparacion_pais(A[A.anio == ult], A[A.anio == ant], txt_mas=f"Ganan peso en {ult}",
-                         txt_menos=f"Pierden peso en {ult}",
-                         txt_igual=f"Los temas pesan casi lo mismo en {ult} que en {ant}.")
+                     f"De cada 100 acuerdos, cuántos fueron sobre cada tema en {ant} y en {ult}. Se compara así, y "
+                     "no por cantidad, porque no todos los años tienen las mismas actas cargadas.")
+        antes_ahora(A[A.anio == ant], A[A.anio == ult], ant, ult)
 
 
 def pagina_explorar():
