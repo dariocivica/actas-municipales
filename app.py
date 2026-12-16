@@ -1333,8 +1333,8 @@ def seccion_asistencia(canton: str, anio: str, n_actas: int):
         st.caption(f"Se muestran las {MAXS} sesiones más recientes. La más reciente va primero, a la izquierda.")
     else:
         st.caption("La sesión más reciente va primero, a la izquierda. Deslice hacia la derecha para ver las anteriores.")
-    cab = "".join(f'<th><span class="f">{esc(fecha_palabras(x.fecha)[:-5] if x.fecha else "s. f.")}</span>'
-                  f'<span class="s">{esc("N.º " + str(x.sesion) if x.sesion else "")}</span></th>'
+    cab = "".join(f'<th title="{esc("Sesión " + str(x.sesion) if x.sesion else "")}"><span class="f">'
+                  f'{esc(fecha_palabras(x.fecha)[:-5] if x.fecha else "s. f.")}</span></th>'
                   for x in sesiones.itertuples())
     letra = {"presente": "✓", "justificada": "J", "ausente": "✕"}
     estado_de = {}
