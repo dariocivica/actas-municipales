@@ -403,6 +403,7 @@ details.acu summary::-webkit-details-marker {{ display: none; }}
   .asis-barra {{ grid-column: 2 / 4; grid-row: 2; }}
   .asis-frase {{ font-size: 16px; }}
   [data-testid="stLayoutWrapper"]:has(> .st-key-ficha_lateral) {{ position: static; }}
+  [data-testid="stColumn"]:has(.st-key-ficha_lateral) {{ order: -1; }}  /* en el teléfono, la ficha primero */
   .ficha-lat .mapa-cerca {{ max-width: 320px; }}
   .st-key-portada {{ padding: 16px 12px 12px; border-radius: 20px; }}
   .st-key-portada h1 {{ font-size: 21px !important; }}
@@ -1920,7 +1921,7 @@ def pagina_canton():
         if cob:
             filas += f"<dt>Sesiones ordinarias de {cob[2]}</dt><dd>{cob[0]} de {cob[1]} en la plataforma</dd>"
     mapa_html = mapa_cercano(elegido)
-    col_f, col_c = st.columns([1, 3.1], gap="large")
+    col_c, col_f = st.columns([3.1, 1], gap="large")  # la ficha va a la derecha
     with col_f, st.container(key="ficha_lateral"):
         st.markdown(f'<div class="ficha-lat"><div class="prov">Provincia de {esc(provincia_de(elegido))}</div>'
                     f'<h2>{esc(elegido)}</h2>{mapa_html}<p class="frase">{frase}</p>'
