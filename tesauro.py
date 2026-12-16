@@ -8,11 +8,15 @@ Las líneas que empiezan con # son comentarios.
 from dataclasses import dataclass, field
 from pathlib import Path
 import csv
+import re
 import io
 
 from cantones import norm
 
 SIN_CLASIFICAR = "Sin clasificar"
+# Tema fijo para los acuerdos de puro trámite: no se muestran al público ni cuentan en los análisis
+TRAMITE = "Trámites del concejo"
+_SUB_ACTAS, _SUB_ORDEN = "Aprobación de actas", "Orden del día"
 
 
 @dataclass
@@ -46,7 +50,32 @@ def parsear(texto: str) -> list[Termino]:
             continue
         sinonimos = [s.strip() for s in sin.replace(",", ";").split(";") if s.strip()]
         terminos.append(Termino(tema, sub, sinonimos))
+    if terminos and not any(norm(x.tema) == norm(TRAMITE) for x in terminos):
+        terminos += terminos_tramite()
     return terminos
+
+
+def terminos_tramite() -> list:
+    return [Termino(TRAMITE, _SUB_ACTAS, ["aprobación del acta", "aprobación de actas", "acta de la sesión anterior",
+                                          "ratificación del acta", "lectura y aprobación de actas"]),
+            Termino(TRAMITE, _SUB_ORDEN, ["orden del día", "alteración del orden del día",
+                                          "modificación del orden del día", "agenda de la sesión"])]
+
+
+_RE_ACTAS = re.compile(r"\b(aprob|aprue|ratific|lectura|revision|correccion)\w*\b.{0,30}\bactas?\b"
+                       r"|\bactas?\b.{0,15}\b(anterior|anteriores)\b")
+_RE_NO_ACTAS = re.compile(r"recepcion|entrega|adjudic|compromiso|convenio|notarial|defuncion|nacimiento")
+_RE_ORDEN = re.compile(r"\borden del dia\b|\bagenda (de la|del) sesion\b")
+
+
+def tramite_de(titulo: str) -> str:
+    """Si el título es de puro trámite (aprobar actas, orden del día), devuelve el subtema; si no, ''."""
+    n = norm(titulo or "")
+    if _RE_ORDEN.search(n):
+        return _SUB_ORDEN
+    if _RE_ACTAS.search(n) and not _RE_NO_ACTAS.search(n):
+        return _SUB_ACTAS
+    return ""
 
 
 def cargar(ruta: Path) -> list[Termino]:
@@ -58,6 +87,9 @@ def para_prompt(terminos: list[Termino]) -> str:
     for t in terminos:
         extra = f" (palabras clave: {', '.join(t.sinonimos)})" if t.sinonimos else ""
         lineas.append(f"- {t.tema} > {t.subtema}{extra}")
+    if any(t.tema == TRAMITE for t in terminos):
+        lineas.append(f"(Usa «{TRAMITE}» solo para acuerdos de puro trámite: aprobar o corregir actas anteriores, "
+                      "aprobar o alterar el orden del día.)")
     return "\n".join(lineas)
 
 

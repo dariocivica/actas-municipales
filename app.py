@@ -617,7 +617,16 @@ except Exception as e:
 ESTADO_ACTA = dict(zip(actas_todas.id, actas_todas.estado))
 df_todos["estado"] = df_todos.acta_id.map(ESTADO_ACTA).fillna("publicada")
 df_todos["anio"] = df_todos["fecha"].fillna("").str[:4]
-df = df_todos[df_todos.estado == "publicada"].copy()
+# Acuerdos de puro trámite (aprobar actas, orden del día): se reconocen solos, también los ya guardados,
+# salvo que alguien los haya clasificado a mano. No se muestran al público ni cuentan en los análisis.
+if not df_todos.empty:
+    _sub_t = df_todos.titulo.fillna("").map(tz.tramite_de)
+    _manual = df_todos["manual"].fillna(0).astype(int).astype(bool) if "manual" in df_todos else False
+    _es_t = (_sub_t != "") & ~_manual & (df_todos.tema != tz.TRAMITE)
+    df_todos.loc[_es_t, "tema"] = tz.TRAMITE
+    df_todos.loc[_es_t, "subtema"] = _sub_t[_es_t]
+TRAMITES = df_todos[(df_todos.estado == "publicada") & (df_todos.tema == tz.TRAMITE)]
+df = df_todos[(df_todos.estado == "publicada") & (df_todos.tema != tz.TRAMITE)].copy()
 PENDIENTES = actas_todas[actas_todas.estado == "borrador"]
 # Asistencia: cantón, fecha y sesión se toman del acta; al público solo la de actas publicadas
 _actas_i = actas_todas.set_index("id")
@@ -670,8 +679,9 @@ def evento(tipo: str, detalle: str = "", una_vez: bool = False):
 @st.cache_data(ttl=300)
 def visitas_totales() -> int:
     return almacen.total_visitas()
-COLOR_TEMA = {t: PALETA[i % len(PALETA)] for i, t in enumerate([t for t in orden_temas if t != tz.SIN_CLASIFICAR])}
+COLOR_TEMA = {t: PALETA[i % len(PALETA)] for i, t in enumerate([t for t in orden_temas if t not in (tz.SIN_CLASIFICAR, tz.TRAMITE)])}
 COLOR_TEMA[tz.SIN_CLASIFICAR] = SIN_COLOR
+COLOR_TEMA[tz.TRAMITE] = "#C9D1D6"
 
 
 def color_tema(t):
@@ -1628,6 +1638,10 @@ def nota_sin_clasificar(D):
     if otros:
         st.caption(f"**Otros:** {otros}")
     n = int((D.tema == tz.SIN_CLASIFICAR).sum())
+    n_t = int(TRAMITES.acta_id.isin(D.acta_id).sum()) if len(D) else 0
+    if n_t:
+        st.caption(f"No se cuentan {plural(n_t, 'acuerdo', 'acuerdos')} de puro trámite (aprobación de actas y "
+                   "orden del día).")
     if n:
         st.caption(f"{plural(n, 'acuerdo', 'acuerdos')} sin clasificar ({round(100 * n / len(D))} %) no aparecen en "
                    "el mosaico. Si son muchos, conviene agregar palabras clave al tesauro.")
@@ -2564,6 +2578,9 @@ def seccion_tesauro():
     st.write("Una línea por subtema: `Tema > Subtema | sinónimo; sinónimo`. También puede pegar tres columnas "
              "de Excel (tema, subtema, sinónimos). Lo que no encaje queda como **Sin clasificar**: "
              "eso le indica qué términos faltan.")
+    st.caption(f"Además existe siempre el tema **{tz.TRAMITE}** (aprobación de actas y orden del día). No hace falta "
+               "escribirlo: esos acuerdos se reconocen solos, no se muestran al público y no cuentan en los análisis. "
+               "Si un acuerdo quedó ahí por error, corríjalo en «Acuerdos publicados».")
     c1, c2 = st.columns(2, gap="large")
     with c1:
         texto = st.text_area("Tesauro", texto_tesauro(), height=440, label_visibility="collapsed")
