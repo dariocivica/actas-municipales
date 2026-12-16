@@ -2076,38 +2076,22 @@ def ir_a_busqueda(texto: str):
 
 
 def secciones_extra_explorar(A, anio: str):
-    """Temas que ganan peso (año contra año) y acuerdos con votación dividida."""
-    crecen = None
-    if anio == "Todos":
-        por_anio = A[A.anio.str.fullmatch(r"\d{4}")].groupby("anio").size()
-        validos = por_anio[por_anio >= 30]
-        if len(validos) >= 2:
-            ult, ant = validos.index[-1], validos.index[-2]
-            crecen = (A[A.anio == ult], A[A.anio == ant], ult, ant)
-    V = A[A.votacion.map(es_dividida)]
-    if crecen is None and V.empty:
+    """Temas que ganan peso (año contra año). Solo aparece con dos años con suficientes acuerdos."""
+    if anio != "Todos":
         return
-    cols = st.columns(2, gap="large") if (crecen is not None and len(V)) else [st.container()]
-    i = 0
-    if crecen is not None:
-        Pu, Pa, ult, ant = crecen
-        with cols[i], st.container(border=True, height="stretch"):
-            titulo_ayuda("¿Qué temas ganan peso?",
-                         f"Compara qué parte de los acuerdos ocupó cada tema en {ult} y en {ant}. «+8 puntos» quiere "
-                         "decir que el tema pasó a ocupar 8 puntos porcentuales más de los acuerdos. Se compara el "
-                         "peso y no la cantidad, porque no todos los años tienen las mismas actas cargadas.")
-            comparacion_pais(Pu, Pa, txt_mas=f"Ganan peso en {ult}", txt_menos=f"Pierden peso en {ult}",
-                             txt_igual=f"Los temas pesan casi lo mismo en {ult} que en {ant}.")
-        i += 1
-    if len(V):
-        with cols[min(i, len(cols) - 1)], st.container(border=True, height="stretch"):
-            titulo_ayuda("Acuerdos con votación dividida",
-                         "Acuerdos que no fueron unánimes: al menos una persona votó en contra. Suelen ser los temas "
-                         "en los que el concejo no estuvo de acuerdo.")
-            st.markdown(f"**{plural(len(V), 'acuerdo', 'acuerdos')}** ({max(1, round(100 * len(V) / len(A)))} %) "
-                        "tuvieron votos en contra.")
-            tarjetas_acuerdos(V.sort_values("fecha", ascending=False), clave="divididos", por_pagina=4,
-                              mostrar_canton=True)
+    por_anio = A[A.anio.str.fullmatch(r"\d{4}")].groupby("anio").size()
+    validos = por_anio[por_anio >= 30]
+    if len(validos) < 2:
+        return
+    ult, ant = validos.index[-1], validos.index[-2]
+    with st.container(border=True):
+        titulo_ayuda("¿Qué temas ganan peso?",
+                     f"Compara qué parte de los acuerdos ocupó cada tema en {ult} y en {ant}. «+8 puntos» quiere "
+                     "decir que el tema pasó a ocupar 8 puntos porcentuales más de los acuerdos. Se compara el "
+                     "peso y no la cantidad, porque no todos los años tienen las mismas actas cargadas.")
+        comparacion_pais(A[A.anio == ult], A[A.anio == ant], txt_mas=f"Ganan peso en {ult}",
+                         txt_menos=f"Pierden peso en {ult}",
+                         txt_igual=f"Los temas pesan casi lo mismo en {ult} que en {ant}.")
 
 
 def pagina_explorar():
