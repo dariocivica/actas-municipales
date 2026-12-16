@@ -278,6 +278,26 @@ details.acu[open] .acu-adel {{ display: none; }}
 .rev-txt b {{ color: {AZUL}; }}
 .st-key-rev_acciones {{ justify-content: flex-end; position: sticky; bottom: 0; background: #fff; padding: 10px 0;
   border-top: 1px solid {LINEA}; z-index: 5; }}
+.cq-k {{ display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 4px 0 16px; }}
+.cq-k > div {{ background: {AIRE}; border-radius: 14px; padding: 12px 14px; border-left: 0; }}
+.cq-k > div.wa {{ background: #FDF1E3; }} .cq-k > div.ok {{ background: #E9F4F2; }}
+.cq-k b {{ display: block; font-size: 26px; font-weight: 800; color: {AZUL}; line-height: 1.1; }}
+.cq-k span {{ font-size: 13px; color: {GRIS_TEXTO}; }}
+.cq-k em {{ font-style: normal; font-size: 11px; color: {GRIS_TEXTO}; }}
+.cq-spark {{ display: flex; gap: 2px; align-items: flex-end; height: 30px; margin-top: 8px; }}
+.cq-spark i {{ flex: 1; background: #5E9DB8; border-radius: 2px; }}
+[class*="st-key-cq_t_"] {{ border: 1px solid {LINEA}; border-radius: 12px; padding: 8px 12px; background: #fff;
+  justify-content: space-between; }}
+[class*="st-key-cq_t_"] [data-testid="stMarkdownContainer"] p {{ margin: 0; font-size: 14.5px; }}
+.cq-dot {{ display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 10px; }}
+.cq-r {{ display: grid; grid-template-columns: minmax(110px, 40%) 1fr 48px; gap: 10px; align-items: center;
+  padding: 6px 0; border-bottom: 1px solid {LINEA}; font-size: 14px; color: {AZUL}; }}
+.cq-r:last-child {{ border-bottom: 0; }}
+.cq-r .b {{ height: 9px; background: {AIRE}; border-radius: 6px; overflow: hidden; }}
+.cq-r .b i {{ display: block; height: 100%; border-radius: 6px; }}
+.cq-r .v {{ text-align: right; font-weight: 800; }}
+.cq-vacio {{ color: {GRIS_TEXTO}; font-size: 13px; }}
+@media (max-width: 640px) {{ .cq-k {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }} }}
 .lm-lista {{ margin: 2px 0 6px; }}
 .lm-mes {{ display: flex; align-items: center; gap: 10px; margin: 16px 0 2px; font-size: 13px; font-weight: 800;
   color: #2C6A8C; }}
@@ -3357,21 +3377,99 @@ def seccion_revision():
                 st.rerun()
 
 
+def _ir_a_pestana(nombre: str):
+    """Cambia a otra pestaña de Administrar (por el comienzo de su nombre)."""
+    st.session_state["tab_admin_ir"] = nombre
+
+
 def seccion_calidad():
-    st.write("Indicadores para cuidar la calidad de la información y saber qué conviene revisar o mejorar.")
     if df_todos.empty:
         st.info("Todavía no hay datos.")
         return
     total = len(df_todos)
     sin = int((df_todos.tema == tz.SIN_CLASIFICAR).sum())
-    sin_fecha = int((df_todos.fecha.fillna("") == "").sum())
-    manual = int(df_todos.manual.sum()) if "manual" in df_todos else 0
-    pocas = actas_todas[actas_todas.n_acuerdos <= 1]
-    tarjetas([("🏷️", f"{round(100 * sin / total)}%", f"sin clasificar ({sin} acuerdos)", NARANJA),
-              ("📭", len(pocas), "actas con 0 o 1 acuerdo", AMARILLO),
-              ("🟡", len(PENDIENTES), "actas pendientes de revisión", AZUL),
-              ("✍️", manual, "temas corregidos a mano", VERDE)])
+    hoy = pd.Timestamp.now(tz="America/Costa_Rica").tz_localize(None)
+    ult = actas_todas[actas_todas.fecha.fillna("") != ""].groupby("canton").fecha.max().reset_index()
+    ult["días"] = (hoy - pd.to_datetime(ult.fecha, errors="coerce")).dt.days
+    completos = _leer_completos()
+    anio_act = str(hoy.year)
+    viejos = ult[(ult["días"] > 60) & ~ult.canton.map(lambda c: f"{c}|{anio_act}" in completos)] \
+        .sort_values("días", ascending=False)
+    rev = actas_todas.assign(
+        motivo=[("Sin acuerdos detectados" if r.n_acuerdos == 0 else
+                 "Solo 1 acuerdo" if r.n_acuerdos == 1 else
+                 "Sin fecha" if not r.fecha else "Sin número de sesión" if not r.sesion else "")
+                for r in actas_todas.itertuples()])
+    rev = rev[rev.motivo != ""]
+    usados = df_todos.groupby(["tema", "subtema"]).size()
+    sin_uso = [t.etiqueta for t in terminos if int(usados.get((t.tema, t.subtema), 0)) == 0]
 
+    # 4 cifras clave
+    cifras = [(f"{round(100 * sin / total)} %", "acuerdos sin clasificar", sin / total > 0.1),
+              (len(rev), "actas con posibles problemas", len(rev) > 0),
+              (len(PENDIENTES), "actas pendientes de revisión", len(PENDIENTES) > 0),
+              (len(viejos), "cantones sin actas recientes", len(viejos) > 0)]
+    st.markdown('<div class="cq-k">' + "".join(
+        f'<div class="{"wa" if mal else "ok"}"><b>{v}</b><span>{esc(t)}</span></div>' for v, t, mal in cifras)
+        + "</div>", unsafe_allow_html=True)
+
+    # Qué conviene hacer ahora
+    st.markdown("##### Qué conviene hacer ahora")
+    tareas = []
+    if len(PENDIENTES) and puede("usuarios"):
+        tareas.append((NARANJA, f"**{plural(len(PENDIENTES), 'acta espera', 'actas esperan')} revisión** antes de "
+                                "publicarse.", "Revisar", "Revisión"))
+    if sin:
+        tareas.append((NARANJA if sin / total > 0.1 else AMARILLO,
+                       f"**{plural(sin, 'acuerdo', 'acuerdos')} sin clasificar.** Agregar palabras clave al tesauro "
+                       "los clasifica solos.", "Ir al tesauro", "Tesauro"))
+    if len(rev):
+        tareas.append((AMARILLO, f"**{plural(len(rev), 'acta tiene', 'actas tienen')} posibles problemas** "
+                                 "(sin acuerdos, un solo acuerdo, sin fecha o sin número).", "Ver cuáles", "_rev"))
+    if len(viejos):
+        lista_v = ", ".join(f"{r['canton']} ({int(r['días'])} días)" for _, r in viejos.head(3).iterrows())
+        tareas.append((AMARILLO, f"**{plural(len(viejos), 'cantón no tiene', 'cantones no tienen')} actas nuevas** "
+                                 f"hace más de 60 días: {lista_v}{'…' if len(viejos) > 3 else ''}.",
+                       "Ver calendario", "Calendario de sesiones"))
+    if sin_uso:
+        tareas.append(("#B8C4CC", f"**{plural(len(sin_uso), 'subtema del tesauro no tiene', 'subtemas del tesauro no tienen')}"
+                                  "** acuerdos todavía. Es normal al inicio; revíselos si pasa mucho tiempo.",
+                       "Ver tesauro", "Tesauro"))
+    if not tareas:
+        st.success("Todo en orden: no hay nada pendiente.", icon=":material/task_alt:")
+    for k, (color, texto, boton, destino) in enumerate(tareas):
+        with st.container(key=f"cq_t_{k}", horizontal=True, vertical_alignment="center"):
+            st.markdown(f'<span class="cq-dot" style="background:{color}"></span>{texto}', unsafe_allow_html=True)
+            if destino == "_rev":
+                st.button(boton, key=f"cq_b_{k}", icon=":material/arrow_forward:", icon_position="right",
+                          on_click=lambda: st.session_state.update({"cq_ver_rev": True}), width="content")
+            else:
+                st.button(boton, key=f"cq_b_{k}", icon=":material/arrow_forward:", icon_position="right",
+                          on_click=_ir_a_pestana, args=(destino,), width="content")
+
+    # Detalle (plegado)
+    st.markdown("##### Detalle")
+    with st.expander(f"Actas con posibles problemas ({len(rev)})", icon=":material/report:",
+                     expanded=st.session_state.pop("cq_ver_rev", False)):
+        if rev.empty:
+            st.caption("Ninguna.")
+        else:
+            st.dataframe(rev[["archivo", "canton", "fecha", "motivo"]], hide_index=True, width="stretch",
+                         column_config={"archivo": "Archivo", "canton": "Cantón", "fecha": "Fecha", "motivo": "Motivo"})
+    with st.expander("Cantones: última acta cargada", icon=":material/schedule:"):
+        if not ult.empty:
+            ult["estado"] = ult["días"].map(lambda d: "🔴 Desactualizado" if d > 120 else
+                                            ("🟡 Revisar" if d > 60 else "🟢 Al día"))
+            st.dataframe(ult.sort_values("días", ascending=False), hide_index=True, width="stretch",
+                         column_config={"canton": "Cantón", "fecha": "Última sesión", "días": "Días", "estado": "Estado"})
+        st.caption(f"Faltan {len(CANTONES) - df_todos.canton.nunique()} de {len(CANTONES)} cantones por incorporar.")
+    with st.expander("Uso del tesauro", icon=":material/sell:"):
+        st.write(f"**{len(terminos) - len(sin_uso)}** de **{len(terminos)}** subtemas tienen al menos un acuerdo.")
+        if sin_uso:
+            st.caption("Subtemas sin acuerdos todavía: " + "; ".join(sin_uso))
+
+def seccion_espacio():
+    """Cuánto espacio ocupa la base de datos y qué parte es de la plataforma."""
     espacio = almacen.espacio_usado()
     with st.container(border=True):
         st.markdown("#### Espacio usado")
@@ -3407,96 +3505,75 @@ def seccion_calidad():
                 st.toast(f"Se borraron {n_b} registros de visitas antiguas.")
                 st.rerun()
 
-    c1, c2 = st.columns(2, gap="large")
-    with c1:
-        with st.container(border=True):
-            st.markdown("#### Cantones: última acta cargada")
-            ult = actas_todas[actas_todas.fecha.fillna("") != ""].groupby("canton").fecha.max().reset_index()
-            if not ult.empty:
-                hoy = pd.Timestamp.now(tz="America/Costa_Rica").tz_localize(None)
-                ult["días"] = (hoy - pd.to_datetime(ult.fecha, errors="coerce")).dt.days
-                ult["estado"] = ult["días"].map(lambda d: "🔴 Desactualizado" if d > 120 else
-                                                ("🟡 Revisar" if d > 60 else "🟢 Al día"))
-                st.dataframe(ult.sort_values("días", ascending=False), hide_index=True, width="stretch",
-                             column_config={"canton": "Cantón", "fecha": "Última sesión", "días": "Días"})
-            faltan_c = len(CANTONES) - df_todos.canton.nunique()
-            st.caption(f"Faltan {faltan_c} de {len(CANTONES)} cantones por incorporar.")
-    with c2:
-        with st.container(border=True):
-            st.markdown("#### Actas que conviene revisar")
-            rev = actas_todas.assign(
-                motivo=[("Sin acuerdos detectados" if r.n_acuerdos == 0 else
-                         "Solo 1 acuerdo" if r.n_acuerdos == 1 else
-                         "Sin fecha" if not r.fecha else "Sin sesión" if not r.sesion else "")
-                        for r in actas_todas.itertuples()])
-            rev = rev[rev.motivo != ""]
-            if rev.empty:
-                st.success("Todo en orden.", icon=":material/task_alt:")
-            else:
-                st.dataframe(rev[["archivo", "canton", "motivo"]], hide_index=True, width="stretch",
-                             column_config={"archivo": "Archivo", "canton": "Cantón", "motivo": "Motivo"})
-    with st.container(border=True):
-        st.markdown("#### Uso del tesauro")
-        usados = df_todos.groupby(["tema", "subtema"]).size()
-        sin_uso = [t.etiqueta for t in terminos if int(usados.get((t.tema, t.subtema), 0)) == 0]
-        st.write(f"**{len(terminos) - len(sin_uso)}** de **{len(terminos)}** subtemas tienen al menos un acuerdo.")
-        if sin_uso:
-            st.caption("Subtemas sin acuerdos todavía: " + "; ".join(sin_uso))
-        if sin:
-            st.caption("Revise los acuerdos «Sin clasificar» en la pestaña **Acuerdos** (filtre por ese tema): "
-                       "le dirán qué temas o palabras clave faltan en el tesauro.")
+
+
+def _barras_html(pares, color, sufijo=""):
+    if not pares:
+        return '<p class="cq-vacio">Sin datos todavía.</p>'
+    mayor = max(v for _, v in pares) or 1
+    return "".join(f'<div class="cq-r"><span class="n">{esc(str(n))}</span><span class="b"><i style="width:'
+                   f'{max(3, round(100 * v / mayor))}%;background:{color}"></i></span><span class="v">{v}{sufijo}</span></div>'
+                   for n, v in pares)
 
 
 def seccion_visitas():
-    st.write("Cuántas personas visitan la plataforma y qué hacen. No se guardan datos personales (ni IP, ni nombre); "
-             "las visitas automáticas del despertador no se cuentan.")
+    st.caption("No se guardan datos personales (ni IP, ni nombre). Las visitas automáticas del despertador no se cuentan.")
     dias = st.segmented_control("Período", [7, 30, 90, 365], default=30, format_func=lambda d: f"{d} días",
                                 key="periodo_visitas") or 30
-    ev = almacen.eventos_df(dias)
+    ev = almacen.eventos_df(max(dias, 14))
     if ev.empty:
         st.info("Todavía no hay visitas registradas en este período.")
         return
     ev["fecha"] = pd.to_datetime(ev.momento, unit="s").dt.tz_localize("UTC").dt.tz_convert("America/Costa_Rica")
     ev["dia"] = ev.fecha.dt.strftime("%Y-%m-%d")
-    vis = ev[ev.tipo == "visita"]
     hoy = pd.Timestamp.now(tz="America/Costa_Rica").strftime("%Y-%m-%d")
+    desde = (pd.Timestamp(hoy) - pd.Timedelta(days=dias - 1)).strftime("%Y-%m-%d")
+    vis_all = ev[ev.tipo == "visita"]
+    ev = ev[ev.dia >= desde]
+    vis = ev[ev.tipo == "visita"]
+    ult14 = pd.date_range(end=pd.Timestamp(hoy), periods=14, freq="D").strftime("%Y-%m-%d")
+    serie = vis_all.groupby("dia").size().reindex(ult14, fill_value=0)
+    tope = max(serie.max(), 1)
+    spark = "".join(f'<i style="height:{max(6, round(100 * v / tope))}%" title="{d}: {v}"></i>' for d, v in serie.items())
     pct_tel = round(100 * (vis.dispositivo == "Teléfono").mean()) if len(vis) else 0
-    tarjetas([("👥", f"{visitas_totales():,}".replace(",", "."), "visitas en total", AZUL),
-              ("📅", len(vis), f"visitas en {dias} días", VERDE),
-              ("☀️", int((vis.dia == hoy).sum()), "visitas hoy", AMARILLO),
-              ("📱", f"{pct_tel}%", "desde teléfono", NARANJA)])
+    n_preg = int((ev.tipo == "pregunta").sum())
+    n_desc = int(ev.tipo.isin(["informe_pdf", "descarga_datos", "descarga_imagen"]).sum())
+    st.markdown(
+        f'<div class="cq-k vis"><div><b>{visitas_totales():,}</b><span>visitas en total</span>'
+        f'<div class="cq-spark">{spark}</div><em>últimos 14 días</em></div>'
+        f'<div><b>{len(vis)}</b><span>visitas en {dias} días · {int((vis.dia == hoy).sum())} hoy</span></div>'
+        f'<div><b>{n_preg}</b><span>preguntas a las actas</span></div>'
+        f'<div><b>{n_desc}</b><span>informes y descargas · {pct_tel} % desde teléfono</span></div></div>'
+        .replace(",", "."), unsafe_allow_html=True)
     with st.container(border=True):
-        st.markdown("#### Visitas por día")
+        st.markdown("##### Visitas por día")
         rango = pd.date_range(end=pd.Timestamp(hoy), periods=dias, freq="D").strftime("%Y-%m-%d")
         pd_v = vis.groupby("dia").size().reindex(rango, fill_value=0).reset_index()
         pd_v.columns = ["día", "visitas"]
         fig = px.bar(pd_v, x="día", y="visitas", color_discrete_sequence=[VERDE])
         fig.update_traces(marker_cornerradius=3, hovertemplate="%{x}: %{y} visitas<extra></extra>")
-        fig.update_layout(height=300, xaxis_title=None, yaxis_title=None)
+        fig.update_layout(height=260, xaxis_title=None, yaxis_title=None)
         st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key="grafico_visitas")
-    c1, c2 = st.columns(2, gap="large")
-    with c1:
-        with st.container(border=True):
-            st.markdown("#### Cantones más consultados")
-            cc = ev[ev.tipo == "consulta_canton"].detalle.value_counts().head(10).reset_index()
-            cc.columns = ["Cantón", "Consultas"]
-            st.dataframe(cc, hide_index=True, width="stretch") if len(cc) else st.caption("Sin consultas todavía.")
-            por_enlace = vis.detalle.fillna("").str.startswith("enlace:").sum()
-            st.caption(f"{por_enlace} visitas llegaron por un enlace compartido de un cantón.")
-    with c2:
-        with st.container(border=True):
-            st.markdown("#### Qué hace la gente")
-            nombres = {"consulta_canton": "Consultó un cantón", "informe_pdf": "Generó un informe PDF",
-                       "descarga_imagen": "Descargó la imagen para redes", "pregunta": "Hizo una pregunta a las actas",
-                       "descarga_datos": "Descargó datos abiertos"}
-            acc = ev[ev.tipo != "visita"].tipo.map(nombres).value_counts().reset_index()
-            acc.columns = ["Acción", "Veces"]
-            st.dataframe(acc, hide_index=True, width="stretch") if len(acc) else st.caption("Sin acciones todavía.")
-            disp = vis.dispositivo.value_counts()
-            st.caption(" · ".join(f"{k}: {v}" for k, v in disp.items()))
+    c1, c2 = st.columns(2, gap="medium")
+    with c1, st.container(border=True, height="stretch"):
+        st.markdown("##### Cantones más consultados")
+        cc = ev[ev.tipo == "consulta_canton"].detalle.value_counts().head(8)
+        st.markdown(_barras_html(list(cc.items()), AZUL), unsafe_allow_html=True)
+        por_enlace = int(vis.detalle.fillna("").str.startswith("enlace:").sum())
+        if por_enlace:
+            st.caption(f"{plural(por_enlace, 'visita llegó', 'visitas llegaron')} por un enlace compartido de un cantón.")
+    with c2, st.container(border=True, height="stretch"):
+        st.markdown("##### Lo que más hace la gente")
+        nombres = {"consulta_canton": "Ver un cantón", "informe_pdf": "Descargar el informe PDF",
+                   "descarga_imagen": "Descargar la imagen para redes", "pregunta": "Preguntar a las actas",
+                   "descarga_datos": "Descargar datos abiertos"}
+        acc = ev[ev.tipo.isin(nombres)].tipo.map(nombres).value_counts()
+        tot = int(acc.sum()) or 1
+        st.markdown(_barras_html([(k, round(100 * v / tot)) for k, v in acc.items()], VERDE, " %"),
+                    unsafe_allow_html=True)
     preg = ev[ev.tipo == "pregunta"].sort_values("momento", ascending=False).head(15)
     if len(preg):
-        with st.expander("Últimas preguntas que hizo el público"):
+        with st.expander("Últimas preguntas que hizo el público", icon=":material/forum:"):
             for r in preg.itertuples():
                 st.markdown(f"- {esc(r.detalle)}  \n  <span style='color:{GRIS_TEXTO};font-size:13px'>"
                             f"{r.fecha.strftime('%Y-%m-%d %H:%M')}</span>", unsafe_allow_html=True)
@@ -4340,10 +4417,14 @@ def _calendario_completo():
 
 
 def _calidad_y_visitas():
-    seccion_calidad()
-    st.divider()
-    st.markdown("#### Visitas")
-    seccion_visitas()
+    t1, t2, t3 = st.tabs([":material/fact_check: Calidad de los datos", ":material/bar_chart: Visitas del público",
+                          ":material/storage: Espacio"])
+    with t1:
+        seccion_calidad()
+    with t2:
+        seccion_visitas()
+    with t3:
+        seccion_espacio()
 
 
 def _tesauro_y_reclasificar():
@@ -4378,6 +4459,9 @@ def pagina_admin():
     if puede("usuarios"):
         secciones.append(("Usuarios y bitácora", _usuarios_y_bitacora))
     nombres = [n for n, _ in secciones]
+    ir = st.session_state.pop("tab_admin_ir", None)
+    if ir:
+        st.session_state["tab_admin"] = next((n for n in nombres if n.startswith(ir)), nombres[0])
     actual = st.session_state.get("tab_admin")
     if actual and actual not in nombres:  # «Revisión (2)» pasa a «Revisión (1)»: se queda en la misma pestaña
         st.session_state["tab_admin"] = next((n for n in nombres if n.split(" (")[0] == actual.split(" (")[0]),
