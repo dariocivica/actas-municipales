@@ -1638,14 +1638,10 @@ def nota_sin_clasificar(D):
     otros = st.session_state.get("_otros_temas")
     if otros:
         st.caption(f"**Otros:** {otros}")
-    n = int((D.tema == tz.SIN_CLASIFICAR).sum())
     n_t = int(TRAMITES.acta_id.isin(D.acta_id).sum()) if len(D) else 0
     if n_t:
-        st.caption(f"No se cuentan {plural(n_t, 'acuerdo', 'acuerdos')} de puro trámite (aprobación de actas y "
-                   "orden del día).")
-    if n:
-        st.caption(f"{plural(n, 'acuerdo', 'acuerdos')} sin clasificar ({round(100 * n / len(D))} %) no aparecen en "
-                   "el mosaico. Si son muchos, conviene agregar palabras clave al tesauro.")
+        st.caption(f"No incluye {plural(n_t, 'acuerdo de rutina', 'acuerdos de rutina')}, como aprobar actas "
+                   "o el orden del día.")
 
 
 def lista_temas(D):
