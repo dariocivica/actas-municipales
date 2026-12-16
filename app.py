@@ -298,6 +298,16 @@ details.acu[open] .acu-adel {{ display: none; }}
 .cq-r .v {{ text-align: right; font-weight: 800; }}
 .cq-vacio {{ color: {GRIS_TEXTO}; font-size: 13px; }}
 @media (max-width: 640px) {{ .cq-k {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }} }}
+.mc {{ overflow-x: auto; }}
+.mc table {{ width: 100%; border-collapse: collapse; font-size: 14px; color: {AZUL}; }}
+.mc th, .mc td {{ border: 0 !important; border-bottom: 1px solid {LINEA} !important; padding: 8px 6px; text-align: left;
+  white-space: nowrap; }}
+.mc th {{ font-size: 12.5px; color: {GRIS_TEXTO}; font-weight: 700; }}
+.mc td.c {{ font-weight: 800; }}
+.mc tr:last-child td {{ border-bottom: 0 !important; }}
+.mc-e {{ font-size: 12.5px; font-weight: 700; border-radius: 999px; padding: 2px 10px; }}
+.mc-e.ok {{ background: #E1F2EF; color: #2E6B64; }} .mc-e.wa {{ background: #FBE6DC; color: #9A3F18; }}
+.mc-e.al {{ background: #E3EEF2; color: {AZUL}; }}
 .lm-lista {{ margin: 2px 0 6px; }}
 .lm-mes {{ display: flex; align-items: center; gap: 10px; margin: 16px 0 2px; font-size: 13px; font-weight: 800;
   color: #2C6A8C; }}
@@ -4404,7 +4414,67 @@ def corregir_sin_numero():
             st.caption(f"Se muestran 40 de {len(malas)}.")
 
 
+def _ver_mis_cantones_calendario(anio: str):
+    st.session_state["tab_admin_ir"] = "Calendario de sesiones"
+    st.session_state["cal_mios"] = True
+    st.session_state["cal_anio"] = anio
+    st.session_state["cal_ocultar_ok"] = False
+
+
+def panel_mis_cantones():
+    """Cantones asignados a la persona que entró, con el estado de cada uno."""
+    import datetime as _dt
+    yo = quien()
+    asig = _leer_asignaciones()
+    mios = sorted([c for c, u in asig.items() if u == yo], key=norm)
+    if not mios:
+        return
+    hoy = _dt.date.today()
+    anio = str(hoy.year)
+    prep = control.preparar(actas_todas) if len(actas_todas) else actas_todas
+    numeracion_m = _leer_numeracion()
+    completos = _leer_completos()
+    semanas = _semanas_del_anio(anio)
+    lunes_actual = hoy - _dt.timedelta(days=hoy.weekday())
+    filas, n_ok = "", 0
+    for c in mios:
+        P_c = prep[prep.canton == c] if len(prep) else prep
+        Y = P_c[(P_c.anio_s == anio) & (P_c.tipo.replace("", "Ordinaria") == "Ordinaria")] if len(P_c) else P_c
+        con_sem = set(Y.semana.dropna()) if len(Y) else set()
+        nums = sorted(int(x) for x in Y.num.dropna()) if len(Y) else []
+        tipo_num = numeracion_m.get(c) or ("anual" if nums and nums[0] <= 3 else ("continua" if nums else "anual"))
+        inicio = semanas[0][0] if tipo_num == "anual" else (min(con_sem) if con_sem else None)
+        esperadas = [k for k, d in semanas if inicio and k >= inicio and d < lunes_actual
+                     and control.clave_semana(c, k) not in IGNORADOS]
+        hechas = sum(1 for k in esperadas if k in con_sem)
+        ok = f"{c}|{anio}" in completos
+        n_ok += ok
+        faltan = 0 if ok else len(esperadas) - hechas
+        ult = P_c.fecha[P_c.fecha != ""].max() if len(P_c) and (P_c.fecha != "").any() else ""
+        pend = int((PENDIENTES.canton == c).sum()) if len(PENDIENTES) else 0
+        if ok:
+            estado = '<span class="mc-e ok">✅ Completo</span>'
+        elif faltan:
+            estado = f'<span class="mc-e wa">Faltan {faltan}</span>'
+        else:
+            estado = '<span class="mc-e al">Al día</span>'
+        filas += (f'<tr><td class="c">{esc(c)}</td><td>{estado}</td>'
+                  f'<td><b>{hechas}</b> de {len(esperadas)}' if esperadas else
+                  f'<tr><td class="c">{esc(c)}</td><td>{estado}</td><td>—')
+        filas += (f'</td><td>{esc(fecha_palabras(ult)) if ult else "—"}</td>'
+                  f'<td>{f"<b>{pend}</b> por revisar" if pend else "—"}</td></tr>')
+    with st.container(border=True, key="mis_cantones"):
+        c1, c2 = st.columns([3, 1.3], vertical_alignment="center")
+        c1.markdown(f"#### Mis cantones · {len(mios)}")
+        c1.caption(f"Sesiones ordinarias de {anio}. {n_ok} de {len(mios)} marcados como completos.")
+        c2.button("Ver en el calendario", icon=":material/calendar_month:", key="mc_cal", width="stretch",
+                  on_click=_ver_mis_cantones_calendario, args=(anio,))
+        st.markdown(f'<div class="mc"><table><tr><th>Cantón</th><th>Estado</th><th>Ordinarias subidas</th>'
+                    f'<th>Última acta</th><th>Revisión</th></tr>{filas}</table></div>', unsafe_allow_html=True)
+
+
 def _cargar_y_lista():
+    panel_mis_cantones()
     seccion_cargar()
     st.divider()
     st.markdown("#### Actas cargadas")
