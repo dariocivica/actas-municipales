@@ -1891,16 +1891,18 @@ def buscador_acuerdos(P, canton: str):
         B = B[(B.titulo.fillna("") + " " + B.texto.fillna("")).map(norm).str.contains(nq, regex=False)]
     B = B.assign(_sub=B.subtema.fillna("").replace("", SIN_SUB))
     tema, sub = st.session_state.get(kt), st.session_state.get(ks)
-    temas = [t for t in B.tema.value_counts().index if t != tz.SIN_CLASIFICAR]
-    if tz.SIN_CLASIFICAR in set(B.tema):
-        temas.append(tz.SIN_CLASIFICAR)
+    temas = [t for t in B.tema.value_counts().index if t not in (tz.SIN_CLASIFICAR, tz.TRAMITE)]
+    for especial in (tz.SIN_CLASIFICAR, tz.TRAMITE):
+        if especial in set(B.tema):
+            temas.append(especial)
+    n_rutina = int((B.tema == tz.TRAMITE).sum())
     if tema not in temas:
         tema, sub = None, None
     if sub and not ((B.tema == tema) & (B._sub == sub)).any():
         sub = None
 
     # Lista de opciones (para la computadora y para el teléfono)
-    opciones = [("Todos los acuerdos", None, None, len(B))]
+    opciones = [("Todos los acuerdos", None, None, len(B) - n_rutina)]
     for t in temas:
         g = B[B.tema == t]
         opciones.append((t, t, None, len(g)))
@@ -1914,11 +1916,11 @@ def buscador_acuerdos(P, canton: str):
     col_i, col_l = st.columns([1.15, 2.1], gap="medium")
     with col_i, st.container(key="idx_acu", gap="small"):
         css = ""
-        st.button(f"Todos los acuerdos  ·  {len(B)}", key="idxall" + ("_on" if tema is None else ""),
+        st.button(f"Todos los acuerdos  ·  {len(B) - n_rutina}", key="idxall" + ("_on" if tema is None else ""),
                   on_click=elegir, args=(None, None), type="tertiary", width="stretch")
         for k, t in enumerate(temas):
             g = B[B.tema == t]
-            col = "#8A99A4" if t == tz.SIN_CLASIFICAR else color_tema(t)
+            col = "#8A99A4" if t in (tz.SIN_CLASIFICAR, tz.TRAMITE) else color_tema(t)
             activo_t = tema == t and sub is None
             css += (f".st-key-tch_{k} button, .st-key-tch_{k}_on button {{background:{col} !important;}}"
                     f".st-key-tcard_{k} [class*='st-key-tsb_'][class*='_on'] button {{background:{col} !important;"
@@ -1948,7 +1950,7 @@ def buscador_acuerdos(P, canton: str):
                 _, t, sb, _ = opciones[etiquetas.index(elegido_m)]
                 elegir(t, sb)
                 st.rerun()
-        R = B
+        R = B if tema else B[B.tema != tz.TRAMITE]
         if tema:
             R = R[R.tema == tema]
         if sub:
@@ -1965,6 +1967,12 @@ def buscador_acuerdos(P, canton: str):
         st.markdown(f'<div class="acu-head"><div class="t1" style="color:{color}">{esc(arriba)}</div>'
                     f'<div class="t2">{esc(titulo)}</div><div class="t3">{plural(len(R), "acuerdo", "acuerdos")}'
                     f'{esc(rango)}</div></div>', unsafe_allow_html=True)
+        if tema == tz.TRAMITE:
+            st.caption("Acuerdos de rutina, como aprobar actas anteriores o el orden del día. Se pueden consultar "
+                       "aquí, pero no se cuentan en los gráficos ni en los análisis.")
+        elif tema is None and n_rutina:
+            st.caption(f"No incluye {plural(n_rutina, 'acuerdo de rutina', 'acuerdos de rutina')}: están en "
+                       f"«{tz.TRAMITE}», al final del índice.")
         if fecha:
             st.button(f"Sesión del {fecha_palabras(fecha)}  ✕", key=f"af_quitar_f_{canton}", type="secondary",
                       on_click=lambda: st.session_state.update({kd: ""}))
@@ -2443,7 +2451,10 @@ def pagina_canton():
         with t_asis:
             seccion_asistencia(elegido, anio, P.acta_id.nunique())
         with t_acu:
-            buscador_acuerdos(P, elegido)
+            T = TRAMITES[TRAMITES.canton == elegido]
+            if anio != "Todos":
+                T = T[T.fecha.fillna("").str[:4] == anio]
+            buscador_acuerdos(pd.concat([P, T]), elegido)
         with t_res:  # Compartir y descargar, al final del Resumen
             st.markdown("#### Compartir y descargar")
             k1, k2 = st.columns([1.9, 1], gap="medium")
@@ -2606,7 +2617,7 @@ def _conjuntos_publicos():
     """Tablas públicas listas para descargar."""
     actas_pub = actas_todas[actas_todas.estado == "publicada"].drop(
         columns=["huella", "subido_por", "revisado_por", "revisado_en", "estado"], errors="ignore")
-    publico = df.drop(columns=["anio", "estado"], errors="ignore")
+    publico = pd.concat([df, TRAMITES]).drop(columns=["anio", "estado"], errors="ignore")
     cols = [c for c in ["id", "acta_id", "canton", "provincia", "fecha", "sesion", "numero", "titulo", "texto",
                         "tema", "subtema", "votacion", "firme", "manual"] if c in publico]
     publico = publico[cols].sort_values(["fecha", "canton"], ascending=[False, True])
