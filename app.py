@@ -192,8 +192,7 @@ section[data-testid="stSidebar"] h3 {{ font-size: 1.05rem; }}
 .cal-mes td.tot, .cal-mes th.tot {{ background: none; color: {AZUL}; font-weight: 800; padding-left: 8px; width: 56px; }}
 .cal-mes th.tot {{ color: {GRIS_TEXTO}; font-weight: 600; }}
 .cal-mes-ley {{ display: flex; align-items: center; gap: 4px; font-size: 12px; color: {GRIS_TEXTO}; flex-wrap: wrap; }}
-.cal-mes-ley .paso-esc {{ display: inline-block; min-width: 34px; padding: 2px 6px; border-radius: 5px; text-align: center;
-                         font-weight: 700; font-size: 11px; }}
+.cal-mes-ley .paso-esc {{ display: inline-block; width: 22px; height: 14px; border-radius: 4px; }}
 .tabla-ct {{ overflow-x: auto; margin: 4px 0 6px; }}
 .tabla-ct table {{ border-collapse: separate; border-spacing: 4px; min-width: 100%; }}
 .tabla-ct th, .tabla-ct td {{ border: 0 !important; }}
@@ -879,12 +878,10 @@ def tono(v: int, rangos: list):
 
 
 def leyenda_escala(rangos: list) -> str:
-    partes = []
-    for a, b in rangos:
-        bg, fg = tono(a, rangos)
-        partes.append(f'<span class="paso-esc" style="background:{bg};color:{fg}">{a if a == b else f"{a}–{b}"}</span>')
-    return (f'<div class="cal-mes-ley">{"".join(partes)}<span class="sep"><i class="vacio"></i> Sin actas cargadas</span>'
-            '</div>')
+    """Leyenda solo con colores: de menos a más acuerdos."""
+    pasos = "".join(f'<span class="paso-esc" style="background:{tono(a, rangos)[0]}"></span>' for a, _ in rangos)
+    return (f'<div class="cal-mes-ley"><span>Menos</span>{pasos}<span>Más acuerdos</span>'
+            '<span class="sep"><i class="vacio"></i> Sin actas cargadas</span></div>')
 
 
 def calendario_meses(conteo: pd.Series):
