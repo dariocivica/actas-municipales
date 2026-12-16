@@ -295,12 +295,28 @@ details.acu summary::-webkit-details-marker {{ display: none; }}
 .asis-ficha .comp .b i {{ display: block; height: 8px; border-radius: 4px; }}
 .asis-ficha .comp p {{ margin: 6px 0 0; color: #2E6B64; font-size: 13px; }}
 .asis-ficha .comp p.g {{ color: {GRIS_TEXTO}; margin-top: 2px; }}
-.asis-grid {{ overflow-x: auto; }}
-.asis-grid table {{ border-collapse: separate; border-spacing: 4px; font-size: 12px; }}
-.asis-grid th {{ color: {GRIS_TEXTO}; font-weight: 600; white-space: nowrap; padding: 0 2px; }}
-.asis-grid td.n {{ color: {AZUL}; font-size: 13px; white-space: nowrap; padding-right: 8px; }}
-.asis-grid td.c {{ width: 34px; min-width: 34px; height: 22px; border-radius: 5px; text-align: center;
-                  color: #fff; font-weight: 700; }}
+.asis-grid {{ overflow-x: auto; margin: 4px 0 6px; border: 1px solid #E3E8EB; border-radius: 14px; }}
+.asis-grid table {{ border-collapse: separate; border-spacing: 3px; font-size: 12px; margin: 4px; }}
+.asis-grid th, .asis-grid td {{ border: 0 !important; }}
+.asis-grid th {{ color: {GRIS_TEXTO}; font-weight: 600; white-space: nowrap; padding: 2px; vertical-align: bottom; }}
+.asis-grid th .f {{ display: block; color: {AZUL}; }} .asis-grid th .s {{ display: block; font-weight: 400; font-size: 11px; }}
+.asis-grid .n {{ position: sticky; left: 0; background: #fff; z-index: 1; color: {AZUL}; font-size: 13px;
+  white-space: nowrap; padding: 2px 10px 2px 6px; min-width: 150px; }}
+.asis-grid td.n span {{ display: block; font-size: 11px; color: {GRIS_TEXTO}; }}
+.asis-grid .t {{ position: sticky; left: 166px; background: #fff; z-index: 1; text-align: right; white-space: nowrap;
+  padding: 2px 10px 2px 4px; border-right: 1px solid #E3E8EB !important; }}
+.asis-grid td.t b {{ font-size: 14px; }} .asis-grid td.t span {{ font-size: 11px; color: {GRIS_TEXTO}; margin-left: 5px; }}
+.asis-grid td.n, .asis-grid td.t {{ line-height: 1.15; }}
+.asis-grid td.c {{ width: 40px; min-width: 40px; height: 26px; padding: 0; border-radius: 6px; text-align: center;
+  color: #fff; font-weight: 700; }}
+.asis-grid td.c.vacio {{ background: #F1F3F4; }} .asis-grid td.c.libre {{ background: #DDE3E7; color: #7A8A95; }}
+.asis-grid tr.g td {{ padding-top: 12px; font-weight: 800; font-size: 12px; text-transform: uppercase;
+  letter-spacing: .04em; color: {VERDE}; }}
+.asis-grid tr.g td em {{ text-transform: none; font-weight: 400; font-style: normal; color: {GRIS_TEXTO}; letter-spacing: 0; }}
+.asis-grid tr.part td {{ background: {AIRE}; }} .asis-grid tr.part td.n {{ font-weight: 700; background: {AIRE}; }}
+.asis-grid tr.part td.c.pct {{ font-weight: 800; font-size: 12px; }}
+@media (max-width: 640px) {{ .asis-grid .n {{ min-width: 110px; max-width: 110px; white-space: normal; }}
+  .asis-grid .t {{ left: 126px; }} }}
 
 .paso {{ display: flex; gap: 14px; align-items: flex-start; margin: 10px 0; }}
 .paso .n {{ flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center;
@@ -1273,13 +1289,26 @@ def _iniciales(n: str) -> str:
     return "".join(x[0].upper() for x in f[:2]) or "·"
 
 
+NO_OBLIGATORIOS = {"Alcaldía", "Vicealcaldía"}  # asisten con voz pero sin obligación: no cuentan como ausencia
+GRUPOS_TABLA = [("Regidurías propietarias", ["Regiduría propietaria"]),
+                ("Regidurías suplentes", ["Regiduría suplente"]),
+                ("Sindicaturas propietarias", ["Sindicatura propietaria"]),
+                ("Sindicaturas suplentes", ["Sindicatura suplente"]),
+                ("Alcaldía y vicealcaldía", ["Alcaldía", "Vicealcaldía"])]
+
+
+def tono_pct(p: float) -> str:
+    return "#2E6B64" if p >= 0.8 else ("#8A5A0B" if p >= 0.6 else "#9A3F18")
+
+
 def seccion_asistencia(canton: str, anio: str, n_actas: int):
     titulo_ayuda("Asistencia al concejo",
                  "Quién estuvo presente en cada sesión, según la lista de asistencia de las actas. "
-                 "**Verde**: presente (incluye a suplentes que sustituyeron a un propietario). "
-                 "**Amarillo**: ausente con justificación o permiso. **Naranja**: ausente. "
-                 "La IA lee la lista y un Administrador la revisa antes de publicarla. Si ve un error, "
-                 "escríbanos.")
+                 "**✓ verde**: presente (incluye a suplentes que sustituyeron a un propietario). "
+                 "**J amarilla**: ausente con justificación o permiso. **✕ naranja**: ausente. "
+                 "La alcaldía y la vicealcaldía no están obligadas a asistir: por eso no se marcan como ausentes "
+                 "ni cuentan en los porcentajes. La IA lee la lista y un Administrador la revisa antes de "
+                 "publicarla.")
     A = ASIS[ASIS.canton == canton]
     if anio != "Todos":
         A = A[A.anio == anio]
@@ -1290,16 +1319,86 @@ def seccion_asistencia(canton: str, anio: str, n_actas: int):
     grupos = [g for g in ["Regidurías", "Sindicaturas", "Alcaldía"] if (A.cargo.map(GRUPO_CARGO) == g).any()]
     ver = st.segmented_control("Ver", ["Todas"] + grupos, default="Todas", key=f"asis_ver_{canton}_{anio}",
                                label_visibility="collapsed") or "Todas"
-    ses = A.acta_id.nunique()
     V = A if ver == "Todas" else A[A.cargo.map(GRUPO_CARGO) == ver]
-    Vp = V.copy()
-    Vp["persona"] = Vp.nombre.map(unificar_nombres(Vp.nombre))
-    orden_ses = (Vp[["acta_id", "fecha"]].drop_duplicates("acta_id").sort_values("fecha").acta_id.tolist())
+    V = V.copy()
+    V["persona"] = V.nombre.map(unificar_nombres(V.nombre))
     R = resumen_asistencia(V)
+    ses = A.acta_id.nunique()
 
-    # Historial de cada persona, en orden de fecha: lista de estados (None = no aparece en esa sesión)
+    # 1 · Sesión por sesión (vista principal)
+    MAXS = 20
+    sesiones = (V[["acta_id", "fecha", "sesion"]].drop_duplicates("acta_id")
+                .sort_values("fecha", ascending=False).head(MAXS))
+    if V.acta_id.nunique() > MAXS:
+        st.caption(f"Se muestran las {MAXS} sesiones más recientes. La más reciente va primero, a la izquierda.")
+    else:
+        st.caption("La sesión más reciente va primero, a la izquierda. Deslice hacia la derecha para ver las anteriores.")
+    cab = "".join(f'<th><span class="f">{esc(fecha_palabras(x.fecha)[:-5] if x.fecha else "s. f.")}</span>'
+                  f'<span class="s">{esc("N.º " + str(x.sesion) if x.sesion else "")}</span></th>'
+                  for x in sesiones.itertuples())
+    letra = {"presente": "✓", "justificada": "J", "ausente": "✕"}
+    estado_de = {}
+    for r in V.sort_values("fecha").itertuples():
+        estado_de[(r.persona, r.acta_id)] = (r.estado, r.sustituye_a)
+    ncol = len(sesiones) + 2
+    cuerpo = ""
+    for gnombre, cargos in GRUPOS_TABLA:
+        G = R[R.cargo.isin(cargos)]
+        if G.empty:
+            continue
+        obligatorio = not set(cargos) <= NO_OBLIGATORIOS
+        cuerpo += (f'<tr class="g"><td class="n" colspan="1">{esc(gnombre)}'
+                   f'{"" if obligatorio else " <em>· asistencia no obligatoria</em>"}</td>'
+                   f'<td colspan="{ncol - 1}"></td></tr>')
+        for p in G.itertuples():
+            celdas = ""
+            for x in sesiones.itertuples():
+                e, sust = estado_de.get((p.persona, x.acta_id), (None, ""))
+                if e is None:
+                    celdas += '<td class="c vacio" title="No aparece en la lista"></td>'
+                elif not obligatorio and e != "presente":
+                    celdas += '<td class="c libre" title="No asistió (no es obligatorio)">–</td>'
+                else:
+                    tip = {"presente": "Presente", "justificada": "Ausente con justificación",
+                           "ausente": "Ausente"}[e] + (f" · sustituye a {sust}" if sust else "")
+                    celdas += f'<td class="c" style="background:{COLOR_ESTADO[e]}" title="{esc(tip)}">{letra[e]}</td>'
+            if obligatorio:
+                pct = p.presente / p.sesiones if p.sesiones else 0
+                tot = (f'<td class="t"><b style="color:{tono_pct(pct)}">{round(100 * pct)} %</b>'
+                       f'<span>{p.presente} de {p.sesiones}</span></td>')
+            else:
+                tot = f'<td class="t"><span>Asistió a {p.presente} de {p.sesiones}</span></td>'
+            nota = f'<span>{esc(p.nota)}</span>' if p.nota else ""
+            cuerpo += f'<tr><td class="n">{esc(p.persona)}{nota}</td>{tot}{celdas}</tr>'
+        if obligatorio:  # fila de participación del grupo en cada sesión
+            celdas = ""
+            for x in sesiones.itertuples():
+                est = [estado_de.get((q, x.acta_id), (None, ""))[0] for q in G.persona]
+                est = [e for e in est if e]
+                if est:
+                    pr = sum(e == "presente" for e in est) / len(est)
+                    celdas += f'<td class="c pct" style="color:{tono_pct(pr)}">{round(100 * pr)}%</td>'
+                else:
+                    celdas += '<td class="c pct"></td>'
+            tot_g = G.presente.sum() / G.sesiones.sum() if G.sesiones.sum() else 0
+            cuerpo += (f'<tr class="part"><td class="n">Participación</td><td class="t"><b style="color:'
+                       f'{tono_pct(tot_g)}">{round(100 * tot_g)} %</b><span>promedio</span></td>{celdas}</tr>')
+    st.markdown(f'<div class="asis-grid"><table><tr><th class="n"></th><th class="t">Asistencia</th>{cab}</tr>'
+                f'{cuerpo}</table></div>', unsafe_allow_html=True)
+    leyenda = "".join(f'<span><i style="background:{c}"></i>{t}</span>' for t, c in
+                      [("✓ Presente", VERDE), ("J Ausente con justificación", AMARILLO), ("✕ Ausente", NARANJA),
+                       ("– No asistió (no obligatorio)", "#DDE3E7"), ("No aparece en la lista", "#F1F3F4")])
+    st.markdown(f'<div class="asis-leyenda">{leyenda}</div>', unsafe_allow_html=True)
+    if ses < n_actas:
+        st.caption(f"Hay lista de asistencia de {ses} de las {n_actas} sesiones cargadas de este cantón.")
+
+    # 2 · Ficha de una persona
+    elegida = st.selectbox("Ver la ficha de una persona", list(R.persona), index=None,
+                           placeholder="Escoja un nombre…", key=f"asis_ficha_{canton}_{anio}_{ver}")
+    orden_ses = V[["acta_id", "fecha"]].drop_duplicates("acta_id").sort_values("fecha").acta_id.tolist()
+
     def historial(p):
-        g = Vp[Vp.persona == p].drop_duplicates("acta_id", keep="last").set_index("acta_id").estado
+        g = V[V.persona == p].drop_duplicates("acta_id", keep="last").set_index("acta_id").estado
         return [g.get(a) for a in orden_ses]
 
     def racha_final(h, estados):
@@ -1311,16 +1410,56 @@ def seccion_asistencia(canton: str, anio: str, n_actas: int):
                 break
         return n
 
-    # 7 · Lo que debe saber (frases automáticas, solo con lo que consta en las actas)
+    if elegida:
+        r = R[R.persona == elegida].iloc[0]
+        pct = round(100 * r.pct)
+        if r.cargo in NO_OBLIGATORIOS:
+            st.markdown(
+                f'<div class="asis-ficha"><div class="pers"><div class="asis-ini" style="width:48px;height:48px;'
+                f'font-size:15px">{esc(_iniciales(elegida))}</div><div><b>{esc(elegida)}</b><span>{esc(r.cargo)}'
+                f'</span></div></div><div class="pct"><b>{r.presente} de {r.sesiones}</b><span>sesiones a las que '
+                f'asistió</span></div><div class="comp"><p class="g">La alcaldía y la vicealcaldía pueden asistir a '
+                f'las sesiones, pero no están obligadas.</p></div></div>', unsafe_allow_html=True)
+        else:
+            mismo = R[R.cargo == r.cargo]
+            prom = 100 * mismo.presente.sum() / mismo.sesiones.sum() if mismo.sesiones.sum() else 0
+            h = historial(elegida)
+            rp_ = racha_final(h, {"presente"})
+            ra_ = racha_final(h, {"ausente", "justificada"})
+            racha = (f"Racha actual: {plural(rp_, 'sesión seguida', 'sesiones seguidas')} presente" if rp_ >= 2 else
+                     f"No estuvo en las últimas {plural(ra_, 'sesión', 'sesiones')} registradas" if ra_ >= 2 else "")
+            etiqueta_grupo = (r.cargo.lower().replace("ía propietaria", "ías propietarias")
+                              .replace("ía suplente", "ías suplentes"))
+            st.markdown(
+                f'<div class="asis-ficha"><div class="pers"><div class="asis-ini" style="width:48px;height:48px;'
+                f'font-size:15px">{esc(_iniciales(elegida))}</div><div><b>{esc(elegida)}</b><span>{esc(r.cargo)}'
+                f'{" · " + esc(r.nota) if r.nota else ""}</span></div></div>'
+                f'<div class="pct"><b>{pct} %</b><span>{r.presente} de {plural(r.sesiones, "sesión", "sesiones")}</span></div>'
+                f'<div class="comp"><div><span class="l">Esta persona</span><span class="b"><i style="width:{pct}%;'
+                f'background:{VERDE}"></i></span>{pct} %</div><div><span class="l">Promedio de {esc(etiqueta_grupo)}'
+                f'</span><span class="b"><i style="width:{prom:.0f}%;background:{AZUL}"></i></span>{prom:.0f} %</div>'
+                f'{"<p>" + esc(racha) + "</p>" if racha else ""}'
+                f'{"<p class=g>" + plural(int(r.justificada), "ausencia justificada", "ausencias justificadas") + "</p>" if r.justificada else ""}'
+                f'</div></div>', unsafe_allow_html=True)
+
+    # 3 · Resumen general (al final)
     frases = []
-    con_varias = R[R.sesiones >= 2]
+    Ro = R[~R.cargo.isin(NO_OBLIGATORIOS)]
+    for cargo_r, etq in [("Regiduría propietaria", "Las regidurías propietarias"),
+                         ("Regiduría suplente", "Las regidurías suplentes"),
+                         ("Sindicatura propietaria", "Las sindicaturas propietarias")]:
+        g = Ro[Ro.cargo == cargo_r]
+        if len(g) and g.sesiones.sum():
+            frases.append(("prom", f"{etq} asistieron en promedio al "
+                                   f"<b>{round(100 * g.presente.sum() / g.sesiones.sum())} %</b> de las sesiones."))
+    con_varias = Ro[Ro.sesiones >= 2]
     if len(con_varias):
         todas = int((con_varias.presente == con_varias.sesiones).sum())
         if todas:
             frases.append(("ok", f"<b>{todas} de {len(con_varias)}</b> personas asistieron a todas las sesiones "
                                  "en que aparecen en la lista."))
     rachas = []
-    for r in R.itertuples():
+    for r in Ro.itertuples():
         k = racha_final(historial(r.persona), {"ausente", "justificada"})
         if k >= 3:
             rachas.append((k, r))
@@ -1331,114 +1470,20 @@ def seccion_asistencia(canton: str, anio: str, n_actas: int):
     if sust:
         frases.append(("equipo", f"Las suplencias cubrieron <b>{plural(sust, 'ausencia', 'ausencias')}</b> de "
                                  "personas propietarias."))
-    al = A[A.cargo == "Alcaldía"]
-    if len(al) and ver in ("Todas", "Alcaldía"):
+    al = V[V.cargo.isin(NO_OBLIGATORIOS)]
+    if len(al):
         pres_al = al.groupby("acta_id").estado.apply(lambda e: (e == "presente").any())
-        frases.append(("alcaldia", f"La alcaldía estuvo presente en <b>{int(pres_al.sum())} de {len(pres_al)}</b> "
-                                   "sesiones."))
-    rp = A[A.cargo == "Regiduría propietaria"]
-    if len(rp) and ver in ("Todas", "Regidurías") and len(frases) < 4:
-        frases.append(("prom", f"Las regidurías propietarias asistieron en promedio al "
-                               f"<b>{round(100 * (rp.estado == 'presente').mean())} %</b> de las sesiones."))
+        frases.append(("alcaldia", f"La alcaldía o la vicealcaldía asistió a <b>{int(pres_al.sum())} de "
+                                   f"{len(pres_al)}</b> sesiones (no es obligatorio)."))
     iconos = {"ok": ("check_circle", "#E1F2EF", "#2E6B64"), "alerta": ("warning", "#FBE6DC", "#9A3F18"),
               "equipo": ("group", "#FAEEDA", "#8A5A0B"), "alcaldia": ("account_balance", "#E3EEF2", AZUL),
               "prom": ("percent", "#E3EEF2", AZUL)}
     if frases:
         html_f = "".join(f'<div class="ins"><span class="ic" style="background:{iconos[t][1]};color:{iconos[t][2]}">'
-                         f'<span style="font-family:\'Material Symbols Rounded\';font-weight:400">{iconos[t][0]}</span></span><span>{f}</span></div>'
-                         for t, f in frases[:4])
-        st.markdown(f'<div class="asis-saber"><div class="tit">Lo que debe saber · {plural(ses, "sesión", "sesiones")}'
+                         f'<span style="font-family:\'Material Symbols Rounded\';font-weight:400">{iconos[t][0]}</span>'
+                         f'</span><span>{f}</span></div>' for t, f in frases[:6])
+        st.markdown(f'<div class="asis-saber"><div class="tit">Resumen general · {plural(ses, "sesión", "sesiones")}'
                     f' con lista de asistencia</div>{html_f}</div>', unsafe_allow_html=True)
-    if ses < n_actas:
-        st.caption(f"Hay lista de asistencia de {ses} de las {n_actas} sesiones cargadas de este cantón.")
-
-    # 8 · Puntos por sesión, agrupados por cargo
-    color = {"presente": VERDE, "justificada": AMARILLO, "ausente": NARANJA, None: "#E9EDF0"}
-    nombre_e = {"presente": "presente", "justificada": "ausente con justificación", "ausente": "ausente",
-                None: "no aparece en la lista"}
-    fechas_ses = dict(Vp[["acta_id", "fecha"]].drop_duplicates("acta_id").values)
-    MAXP = 24
-    if len(orden_ses) > MAXP:
-        st.caption(f"Cada punto es una sesión, de la más antigua a la más reciente. Se muestran las {MAXP} más recientes.")
-    grupos_vis = {"Alcaldía": "ALCALDÍA", "Vicealcaldía": "ALCALDÍA", "Regiduría propietaria": "REGIDURÍAS PROPIETARIAS",
-                  "Regiduría suplente": "REGIDURÍAS SUPLENTES", "Sindicatura propietaria": "SINDICATURAS PROPIETARIAS",
-                  "Sindicatura suplente": "SINDICATURAS SUPLENTES"}
-    html_l, grupo_ant = [], None
-    for r in R.itertuples():
-        gtxt = grupos_vis.get(r.cargo, r.cargo.upper())
-        if gtxt != grupo_ant:
-            html_l.append(f'<div class="asis-grupo">{esc(gtxt)}</div>')
-            grupo_ant = gtxt
-        h = historial(r.persona)[-MAXP:]
-        ses_h = orden_ses[-MAXP:]
-        puntos = "".join(f'<i style="background:{color[e]}" title="{esc(fecha_palabras(fechas_ses.get(a, "")) if fechas_ses.get(a) else "s. f.")}: '
-                         f'{nombre_e[e]}"></i>' for a, e in zip(ses_h, h))
-        extra = []
-        if r.nota:
-            extra.append(r.nota)
-        if r.sustituciones:
-            extra.append(f"{r.sustituciones} en sustitución")
-        html_l.append(f'<div class="asis-p"><div class="n"><b>{esc(r.persona)}</b>'
-                      f'{"<span>" + esc(" · ".join(extra)) + "</span>" if extra else ""}</div>'
-                      f'<div class="d">{puntos}</div><div class="c">{r.presente} de {r.sesiones}</div></div>')
-    leyenda = "".join(f'<span><i style="background:{c}"></i>{t}</span>' for t, c in
-                      [("Presente", VERDE), ("Ausente con justificación", AMARILLO), ("Ausente", NARANJA),
-                       ("No aparece en la lista", "#E9EDF0")])
-    st.markdown(f'<div class="asis-leyenda">{leyenda}</div><div class="asis-lista">{"".join(html_l)}</div>',
-                unsafe_allow_html=True)
-
-    # 9 · Ficha de una persona
-    elegida = st.selectbox("Ver la ficha de una persona", list(R.persona), index=None,
-                           placeholder="Escoja un nombre…", key=f"asis_ficha_{canton}_{anio}_{ver}")
-    if elegida:
-        r = R[R.persona == elegida].iloc[0]
-        mismo = R[R.cargo == r.cargo]
-        prom = 100 * mismo.presente.sum() / mismo.sesiones.sum() if mismo.sesiones.sum() else 0
-        pct = round(100 * r.pct)
-        h = historial(elegida)
-        rp_ = racha_final(h, {"presente"})
-        ra_ = racha_final(h, {"ausente", "justificada"})
-        racha = (f"Racha actual: {plural(rp_, 'sesión seguida', 'sesiones seguidas')} presente" if rp_ >= 2 else
-                 f"No estuvo en las últimas {plural(ra_, 'sesión', 'sesiones')} registradas" if ra_ >= 2 else "")
-        etiqueta_grupo = r.cargo.lower().replace("ía propietaria", "ías propietarias").replace("ía suplente", "ías suplentes")
-        st.markdown(
-            f'<div class="asis-ficha"><div class="pers"><div class="asis-ini" style="width:48px;height:48px;font-size:15px">'
-            f'{esc(_iniciales(elegida))}</div><div><b>{esc(elegida)}</b><span>{esc(r.cargo)}'
-            f'{" · " + esc(r.nota) if r.nota else ""}</span></div></div>'
-            f'<div class="pct"><b>{pct} %</b><span>{r.presente} de {plural(r.sesiones, "sesión", "sesiones")}</span></div>'
-            f'<div class="comp"><div><span class="l">Esta persona</span><span class="b"><i style="width:{pct}%;background:{VERDE}">'
-            f'</i></span>{pct} %</div><div><span class="l">Promedio de {esc(etiqueta_grupo)}</span><span class="b">'
-            f'<i style="width:{prom:.0f}%;background:{AZUL}"></i></span>{prom:.0f} %</div>'
-            f'{"<p>" + esc(racha) + "</p>" if racha else ""}'
-            f'{"<p class=g>" + plural(int(r.justificada), "ausencia justificada", "ausencias justificadas") + "</p>" if r.justificada else ""}'
-            f'</div></div>', unsafe_allow_html=True)
-
-    with st.expander("Ver asistencia sesión por sesión", icon=":material/calendar_month:"):
-        Vg = V.copy()
-        Vg["persona"] = Vg.nombre.map(unificar_nombres(Vg.nombre))
-        sesiones = (Vg[["acta_id", "fecha", "sesion"]].drop_duplicates("acta_id")
-                    .sort_values("fecha").tail(12))
-        if V.acta_id.nunique() > 12:
-            st.caption("Se muestran las 12 sesiones más recientes.")
-        cab = "".join(f'<th title="{esc(x.sesion)}">{esc(fecha_palabras(x.fecha)[:-5] if x.fecha else "s. f.")}</th>'
-                      for x in sesiones.itertuples())
-        letra = {"presente": "✓", "justificada": "J", "ausente": "✕"}
-        cuerpo = ""
-        for p in R.persona:
-            gp = Vg[Vg.persona == p].set_index("acta_id")
-            celdas = ""
-            for x in sesiones.itertuples():
-                if x.acta_id in gp.index:
-                    fila_p = gp.loc[[x.acta_id]].iloc[-1]
-                    e = fila_p.estado
-                    tip = e + (f" · sustituye a {fila_p.sustituye_a}" if fila_p.sustituye_a else "")
-                    celdas += f'<td class="c" style="background:{COLOR_ESTADO[e]}" title="{esc(tip)}">{letra[e]}</td>'
-                else:
-                    celdas += '<td class="c" style="background:#F1F3F4" title="No aparece en la lista"></td>'
-            cuerpo += f'<tr><td class="n">{esc(p)}</td>{celdas}</tr>'
-        st.markdown(f'<div class="asis-grid"><table><tr><th></th>{cab}</tr>{cuerpo}</table></div>',
-                    unsafe_allow_html=True)
-        st.caption("✓ presente · J ausente con justificación · ✕ ausente · gris: no aparece en la lista de esa sesión.")
 
 
 def editor_asistencia(acta_id: str, clave: str):
