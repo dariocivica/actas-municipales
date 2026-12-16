@@ -330,6 +330,43 @@ details.acu summary::-webkit-details-marker {{ display: none; }}
 [data-testid="stHorizontalBlock"]:has(.st-key-ficha_lateral) {{ align-items: stretch !important; }}
 [data-testid="stLayoutWrapper"]:has(> .st-key-ficha_lateral) {{ position: sticky; top: 4.4rem; z-index: 2;
                                                               align-self: flex-start; }}
+[class*="st-key-subc_"] {{ border: 1px solid #E3E8EB; border-radius: 14px; padding: 10px 14px 8px;
+  background: #fff; height: 100%; }}
+.sub-h {{ display:flex; justify-content:space-between; align-items:baseline; gap:8px; margin: 2px 0 4px; }}
+.sub-h span {{ font-weight:800; font-size:16px; color:{AZUL}; line-height:1.2; }}
+.sub-h em {{ font-style:normal; font-size:12px; color:#6B7C88; white-space:nowrap; }}
+[class*="st-key-subc_"] [data-testid="stButton"] button {{ justify-content:flex-start; padding:4px 0 0; min-height:0;
+  font-size:13.5px; color:#33475B; text-align:left; }}
+[class*="st-key-subc_"] [data-testid="stButton"] button:hover {{ color:{AZUL}; text-decoration:underline; }}
+[class*="st-key-subc_"] [data-testid="stButton"] button p {{ font-size:13.5px; text-align:left; }}
+[class*="st-key-subc_"] [data-testid="stButton"] button > div {{ justify-content:flex-start; width:100%; }}
+.sub-b {{ height:8px; background:{AIRE}; border-radius:6px; overflow:hidden; margin: 0 0 4px; }}
+.sub-b i {{ display:block; height:100%; border-radius:6px; }}
+[class*="st-key-subc_"] [data-testid="stExpander"] details {{ border:0; }}
+[class*="st-key-subc_"] [data-testid="stExpander"] summary {{ padding:4px 0; font-size:12.5px; color:#2C6A8C; }}
+.st-key-ultima_ses {{ background: {AIRE}; border-radius: 18px; padding: 14px 18px 6px; margin-bottom: 6px; gap: 0; }}
+.ult-cab {{ display:flex; justify-content:space-between; gap:10px; align-items:baseline; flex-wrap:wrap; }}
+.ult-et {{ font-weight:800; font-size:16px; color:{AZUL}; }}
+.ult-f {{ font-size:13px; color:{VERDE}; font-weight:700; }}
+.ult ul {{ list-style:none; padding:0; margin:8px 0 2px; }}
+.ult li {{ display:flex; gap:9px; align-items:baseline; font-size:15px; color:#24384A; padding:3px 0; }}
+.ult li i {{ width:9px; height:9px; border-radius:50%; flex:none; transform: translateY(-1px); }}
+.ult-mas {{ font-size:13px; color:#6B7C88; padding-left:18px; }}
+.st-key-ultima_ses [data-testid="stButton"] button {{ padding:0; color:#2C6A8C; }}
+.cmp {{ font-family: Figtree, sans-serif; color:{AZUL}; }}
+.cmp-tab {{ width:100%; border-collapse:collapse; margin: 6px 0 18px; font-size:15px; }}
+.cmp-tab th, .cmp-tab td {{ border:0 !important; border-bottom:1px solid #EDF0F2 !important; padding:9px 8px; }}
+.cmp-tab th {{ text-align:left; font-weight:400; color:#5B6B77; width:38%; }}
+.cmp-tab td {{ font-weight:700; width:31%; }}
+.cmp-tab td.ca {{ font-weight:800; font-size:16px; }}
+.cmp-tab td.ca i {{ display:inline-block; width:11px; height:11px; border-radius:3px; margin-right:7px; }}
+.cmp-sub {{ font-weight:800; font-size:16px; margin: 4px 0 8px; }}
+.cmp-t {{ display:grid; grid-template-columns: minmax(110px, 30%) 1fr; column-gap:12px; row-gap:3px;
+  align-items:center; margin: 8px 0 12px; }}
+.cmp-n {{ grid-row: span 2; font-size:14px; }}
+.cmp-b {{ display:flex; align-items:center; gap:8px; height:12px; }}
+.cmp-b i {{ display:block; height:10px; border-radius:5px; min-width:3px; }}
+.cmp-b span {{ font-size:12px; color:#5B6B77; white-space:nowrap; }}
 .ficha-lat {{ background: {AIRE}; border-radius: 20px; padding: 18px 18px 14px; }}
 .ficha-lat .prov {{ color: {VERDE}; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }}
 .ficha-lat h2 {{ margin: 2px 0 10px; font-size: 26px; padding: 0; line-height: 1.1; }}
@@ -1045,18 +1082,18 @@ def mapa(D, alto=560):
             hoveron="fills", hoverinfo="text", name=grupo or c, legendgroup=grupo, showlegend=mostrar,
             text=f"<b>{esc(c)}</b><br>Provincia de {esc(provincia_de(c))}<br>{n} acuerdos"
                  + (f"<br>Tema principal: {esc(tp)}" if n else "")))
-    if modo == "Cantidad de acuerdos":
-        fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", showlegend=False, hoverinfo="skip",
-                                 marker=dict(colorscale=escala, cmin=1, cmax=vmax, color=[1], showscale=True,
-                                             colorbar=dict(title=dict(text="Acuerdos", side="top"), thickness=10,
-                                                           len=0.6, orientation="h", x=0.5, xanchor="center",
-                                                           y=-0.02, yanchor="top"))))
     fig.update_xaxes(visible=False)
     fig.update_yaxes(visible=False, scaleanchor="x", scaleratio=1.015)
-    fig.update_layout(height=alto, margin=dict(l=0, r=0, t=0, b=60), hovermode="closest",
+    fig.update_layout(height=alto, margin=dict(l=0, r=0, t=0, b=0 if modo == "Cantidad de acuerdos" else 60),
+                      hovermode="closest",
                       legend=dict(orientation="h", x=0, y=-0.02, yanchor="top", title_text=""))
     st.plotly_chart(fig, width="stretch", config={"displayModeBar": False, "scrollZoom": False,
                                                   "responsive": True}, key="grafico_1")
+    if modo == "Cantidad de acuerdos":
+        pasos = "".join(f'<span class="paso-esc" style="background:{c}"></span>' for c, _ in ESCALA_AZUL)
+        st.markdown(f'<div class="cal-mes-ley" style="justify-content:center"><span>Menos</span>{pasos}'
+                    '<span>Más acuerdos</span><span class="sep"><i class="vacio"></i> Sin acuerdos</span></div>',
+                    unsafe_allow_html=True)
     con = int(sum(1 for c in con_mapa if conteo.get(c, 0) > 0))
     st.caption(f"{con} de {len(con_mapa)} cantones con acuerdos en esta vista. "
                "Límites cantonales: Who's On First / Mesoshapes (CC BY 4.0).")
@@ -1644,47 +1681,184 @@ def nota_sin_clasificar(D):
                    "o el orden del día.")
 
 
-def tarjetas_subtemas(D, por_tarjeta: int = 5):
-    """Una tarjeta por tema con barras de sus subtemas (propuesta B)."""
+TAB_RES, TAB_ASIS, TAB_ACU, TAB_COMP, TAB_COMPARTIR = (
+    ":material/insights: Resumen", ":material/groups: Asistencia", ":material/description: Acuerdos",
+    ":material/compare_arrows: Comparar", ":material/share: Compartir y descargar")
+
+
+def ir_a_acuerdos(canton: str, tema: str = "", sub: str = "", fecha: str = ""):
+    """Abre la pestaña Acuerdos ya filtrada (desde un subtema o desde la última sesión)."""
+    st.session_state["tab_canton"] = TAB_ACU
+    st.session_state[f"af_tema_{canton}"] = tema or None
+    st.session_state[f"af_sub_{canton}"] = sub or None
+    st.session_state[f"af_fecha_{canton}"] = fecha
+    st.session_state[f"af_q_{canton}"] = ""
+    st.session_state[f"af_firme_{canton}"] = False
+    st.session_state.pop(f"acu_{canton}_n", None)
+
+
+def tarjetas_subtemas(D, canton: str, por_tarjeta: int = 5):
+    """Una tarjeta por tema con barras de sus subtemas (propuesta B). Al tocar un subtema se ven sus acuerdos."""
     V = D[~D.tema.isin([tz.SIN_CLASIFICAR, tz.TRAMITE])]
     if V.empty:
         st.caption("Todavía no hay acuerdos clasificados en este período.")
         return
-    tarjetas = []
-    for tema, g in sorted(V.groupby("tema"), key=lambda x: -len(x[1])):
-        color = color_tema(tema)
-        subs = g.subtema.fillna("").replace("", "Sin subtema").value_counts()
-        mayor = subs.max()
+    grupos = sorted(V.groupby("tema"), key=lambda x: -len(x[1]))
+    css = "".join(f".st-key-subc_{k}{{border-top:5px solid {color_tema(t)} !important}}"
+                  for k, (t, _) in enumerate(grupos))
+    st.html(f"<style>{css}</style>")
+    for fila_i in range(0, len(grupos), 3):
+        cols = st.columns(3, gap="small")
+        for col, (k, (tema, g)) in zip(cols, list(enumerate(grupos))[fila_i:fila_i + 3]):
+            color = color_tema(tema)
+            subs = g.subtema.fillna("").replace("", "Sin subtema").value_counts()
+            mayor = subs.max()
+            with col, st.container(key=f"subc_{k}", gap=None):
+                st.html(f'<div class="sub-h"><span>{esc(tema)}</span>'
+                        f'<em>{plural(len(g), "acuerdo", "acuerdos")}</em></div>')
 
-        def fila(nombre, n):
-            gris = nombre == "Sin subtema"
-            return (f'<div class="sub-f"><div class="sub-n"><span{" class=gris" if gris else ""}>{esc(nombre)}</span>'
-                    f'<b>{n}</b></div><div class="sub-b"><i style="width:{max(4, round(100 * n / mayor))}%;'
-                    f'background:{"#B8C4CC" if gris else color}"></i></div></div>')
-        visibles = "".join(fila(k, v) for k, v in subs.head(por_tarjeta).items())
-        resto = subs.iloc[por_tarjeta:]
-        extra = ""
-        if len(resto):
-            extra = (f'<details class="sub-mas"><summary>Ver {plural(len(resto), "subtema más", "subtemas más")}'
-                     f'</summary>{"".join(fila(k, v) for k, v in resto.items())}</details>')
-        tarjetas.append(f'<div class="sub-t" style="--c:{color}"><div class="sub-h"><span>{esc(tema)}</span>'
-                        f'<em>{plural(len(g), "acuerdo", "acuerdos")}</em></div>{visibles}{extra}</div>')
-    st.html(f"""<div class="sub-g">{''.join(tarjetas)}</div><style>
-    .sub-g{{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;font-family:Figtree,sans-serif}}
-    .sub-t{{border:1px solid #E3E8EB;border-top:5px solid var(--c);border-radius:14px;padding:12px 14px 10px;
-      background:#fff}}
-    .sub-h{{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:6px}}
-    .sub-h span{{font-weight:800;font-size:16px;color:{AZUL};line-height:1.2}}
-    .sub-h em{{font-style:normal;font-size:12px;color:#6B7C88;white-space:nowrap}}
-    .sub-f{{margin:7px 0}}
-    .sub-n{{display:flex;justify-content:space-between;gap:8px;font-size:13.5px;color:#33475B;margin-bottom:3px}}
-    .sub-n b{{font-weight:700;color:{AZUL}}} .sub-n .gris{{color:#8A99A4;font-style:italic}}
-    .sub-b{{height:8px;background:{AIRE};border-radius:6px;overflow:hidden}}
-    .sub-b i{{display:block;height:100%;border-radius:6px}}
-    .sub-mas summary{{cursor:pointer;font-size:12.5px;color:#2C6A8C;margin-top:4px;list-style:none}}
-    .sub-mas summary::-webkit-details-marker{{display:none}}
-    .sub-mas[open] summary{{display:none}}
-    </style>""")
+                def fila(nombre, cant, j, _tema=tema, _color=color, _mayor=mayor):
+                    gris = nombre == "Sin subtema"
+                    st.button(f"{nombre}  ·  {cant}", key=f"subb_{k}_{j}", type="tertiary", width="stretch",
+                              on_click=ir_a_acuerdos, args=(canton, _tema, "" if gris else nombre),
+                              help=f"Ver los {cant} acuerdos")
+                    st.html(f'<div class="sub-b"><i style="width:{max(4, round(100 * cant / _mayor))}%;'
+                            f'background:{"#B8C4CC" if gris else _color}"></i></div>')
+                for j, (nombre, cant) in enumerate(subs.head(por_tarjeta).items()):
+                    fila(nombre, cant, j)
+                resto = subs.iloc[por_tarjeta:]
+                if len(resto):
+                    with st.expander(f"Ver {plural(len(resto), 'subtema más', 'subtemas más')}"):
+                        for j, (nombre, cant) in enumerate(resto.items(), start=por_tarjeta):
+                            fila(nombre, cant, j)
+    st.caption("Toque un subtema para ver sus acuerdos.")
+
+
+def ultima_sesion(P, canton: str):
+    """Tarjeta con lo último que decidió el concejo."""
+    F = P[P.fecha.fillna("") != ""]
+    if F.empty:
+        return
+    ult = F.fecha.max()
+    U = F[F.fecha == ult]
+    items = "".join(f'<li><i style="background:{color_tema(r.tema)}"></i>{esc(r.titulo)}</li>'
+                    for r in U.head(4).itertuples())
+    mas = f'<div class="ult-mas">y {plural(len(U) - 4, "acuerdo más", "acuerdos más")}</div>' if len(U) > 4 else ""
+    with st.container(key="ultima_ses"):
+        st.html(f'<div class="ult"><div class="ult-cab"><span class="ult-et">Lo último que decidió el concejo</span>'
+                f'<span class="ult-f">{esc(fecha_palabras(ult))}</span></div><ul>{items}</ul>{mas}</div>')
+        st.button(f"Ver los {len(U)} acuerdos de esa sesión" if len(U) > 1 else "Ver el acuerdo",
+                  key="ult_ver", type="tertiary", icon=":material/arrow_forward:", icon_position="right",
+                  on_click=ir_a_acuerdos, args=(canton, "", "", ult))
+
+
+VOTOS_CONTRA = re.compile(r"(\d+)\s*(?:votos?\s*)?(?:en\s+contra|negativos?)|en\s+contra\s*[:=]?\s*(\d+)", re.I)
+
+
+def es_dividida(v) -> bool:
+    """¿La votación tuvo votos en contra? (no fue unánime)"""
+    t = str(v or "")
+    if not t.strip() or re.search(r"unanim", norm(t)):
+        return False
+    for m in VOTOS_CONTRA.finditer(t):
+        if int(m.group(1) or m.group(2) or 0) > 0:
+            return True
+    return bool(re.search(r"\bmayoria\b|votos? en contra de\b", norm(t)))
+
+
+def filtros_acuerdos(P, canton: str):
+    """Buscador y filtros de la pestaña Acuerdos. Devuelve los acuerdos filtrados."""
+    kq, kt, ks, kf, kd = (f"af_q_{canton}", f"af_tema_{canton}", f"af_sub_{canton}", f"af_firme_{canton}",
+                          f"af_fecha_{canton}")
+    temas = [t for t in P.tema.value_counts().index if t != tz.SIN_CLASIFICAR]
+    if st.session_state.get(kt) not in temas:
+        st.session_state[kt] = None
+    c1, c2 = st.columns([3, 1.3], vertical_alignment="center")
+    q = c1.text_input("Buscar en los acuerdos", key=kq, placeholder="Buscar una palabra: camino, beca, patente…",
+                      label_visibility="collapsed", icon=":material/search:")
+    firme = c2.toggle("Solo en firme", key=kf)
+    tema = st.pills("Tema", temas, key=kt, label_visibility="collapsed")
+    sub = None
+    if tema:
+        subs = [x for x in P[P.tema == tema].subtema.fillna("").value_counts().index if x]
+        if st.session_state.get(ks) not in subs:
+            st.session_state[ks] = None
+        if subs:
+            sub = st.pills("Subtema", subs, key=ks, label_visibility="collapsed")
+    fecha = st.session_state.get(kd, "")
+    R = P
+    if fecha:
+        R = R[R.fecha == fecha]
+        b1, _ = st.columns([2, 3])
+        b1.button(f"Sesión del {fecha_palabras(fecha)}  ✕", key=f"af_quitar_f_{canton}", type="secondary",
+                  on_click=lambda: st.session_state.update({kd: ""}))
+    if tema:
+        R = R[R.tema == tema]
+    if sub:
+        R = R[R.subtema == sub]
+    if firme:
+        R = R[R.firme.astype(bool)]
+    if q:
+        nq = norm(q)
+        R = R[(R.titulo.fillna("") + " " + R.texto.fillna("")).map(norm).str.contains(nq, regex=False)]
+    st.caption(f"{plural(len(R), 'acuerdo', 'acuerdos')}" + ("" if len(R) == len(P) else f" de {len(P)}"))
+    return R
+
+
+def comparar_cantones(elegido: str, anio: str, lista_c: list):
+    """Pestaña Comparar: el cantón al lado de otro."""
+    otros = [c for c in lista_c if c != elegido]
+    if not otros:
+        st.info("Hace falta otro cantón con acuerdos para comparar.")
+        return
+    otro = st.selectbox("Comparar con", otros, index=None, placeholder="Escoja otro cantón…", key=f"cmp_{elegido}")
+    if not otro:
+        st.caption("Escoja un cantón para ver los dos lado a lado: cuántos acuerdos toman, sobre qué temas y cómo "
+                   "asisten sus integrantes.")
+        return
+    datos = []
+    for c in (elegido, otro):
+        X = df[df.canton == c]
+        X = X if anio == "Todos" else X[X.anio == anio]
+        A = ASIS[ASIS.canton == c]
+        A = A if anio == "Todos" else A[A.anio == anio]
+        ses = X.acta_id.nunique()
+        tv = X[X.tema != tz.SIN_CLASIFICAR].tema.value_counts()
+        datos.append(dict(c=c, X=X, n=len(X), ses=ses, por=(len(X) / ses) if ses else 0,
+                          firme=round(100 * X.firme.mean()) if len(X) else 0,
+                          tema=tv.index[0] if len(tv) else "—",
+                          div=int(X.votacion.map(es_dividida).sum()),
+                          asis=round(100 * (A.estado == "presente").mean()) if len(A) else None))
+    a, b = datos
+    COL_A, COL_B = AZUL, NARANJA
+
+    def fila(etq, va, vb):
+        return f'<tr><th>{etq}</th><td>{va}</td><td>{vb}</td></tr>'
+    tabla = (fila("Acuerdos", f"{a['n']:,}".replace(",", "."), f"{b['n']:,}".replace(",", "."))
+             + fila("Sesiones", a["ses"], b["ses"])
+             + fila("Acuerdos por sesión", f"{a['por']:.1f}".replace(".", ","), f"{b['por']:.1f}".replace(".", ","))
+             + fila("Acuerdos en firme", f"{a['firme']} %", f"{b['firme']} %")
+             + fila("Votaciones divididas", a["div"], b["div"])
+             + fila("Asistencia de integrantes", f"{a['asis']} %" if a["asis"] is not None else "—",
+                    f"{b['asis']} %" if b["asis"] is not None else "—")
+             + fila("Tema principal", esc(a["tema"]), esc(b["tema"])))
+    pa = a["X"][a["X"].tema != tz.SIN_CLASIFICAR].tema.value_counts(normalize=True) * 100
+    pb = b["X"][b["X"].tema != tz.SIN_CLASIFICAR].tema.value_counts(normalize=True) * 100
+    temas = (pa.add(pb, fill_value=0)).sort_values(ascending=False).index[:7]
+    barras = "".join(
+        f'<div class="cmp-t"><div class="cmp-n">{esc(t)}</div>'
+        f'<div class="cmp-b"><i style="width:{pa.get(t, 0):.0f}%;background:{COL_A}"></i><span>{pa.get(t, 0):.0f} %</span></div>'
+        f'<div class="cmp-b"><i style="width:{pb.get(t, 0):.0f}%;background:{COL_B}"></i><span>{pb.get(t, 0):.0f} %</span></div></div>'
+        for t in temas)
+    st.html(f"""<div class="cmp">
+      <table class="cmp-tab"><tr><th></th><td class="ca"><i style="background:{COL_A}"></i>{esc(a['c'])}</td>
+      <td class="ca"><i style="background:{COL_B}"></i>{esc(b['c'])}</td></tr>{tabla}</table>
+      <div class="cmp-sub">Peso de cada tema en sus acuerdos</div>{barras}</div>""")
+    dif = (pa.reindex(temas).fillna(0) - pb.reindex(temas).fillna(0))
+    if len(dif) and abs(dif).max() >= 5:
+        t = dif.abs().idxmax()
+        quien_mas = a["c"] if dif[t] > 0 else b["c"]
+        st.caption(f"La mayor diferencia está en **{t}**: pesa {abs(dif[t]):.0f} puntos más en {quien_mas}.")
 
 
 def lista_temas(D):
@@ -1721,6 +1895,41 @@ def ir_a_busqueda(texto: str):
     evento("busqueda", "pregunta")
     st.session_state["pregunta_pendiente"] = texto
     st.switch_page(PAGINA_PREGUNTAR)
+
+
+def secciones_extra_explorar(A, anio: str):
+    """Temas que ganan peso (año contra año) y acuerdos con votación dividida."""
+    crecen = None
+    if anio == "Todos":
+        por_anio = A[A.anio.str.fullmatch(r"\d{4}")].groupby("anio").size()
+        validos = por_anio[por_anio >= 30]
+        if len(validos) >= 2:
+            ult, ant = validos.index[-1], validos.index[-2]
+            crecen = (A[A.anio == ult], A[A.anio == ant], ult, ant)
+    V = A[A.votacion.map(es_dividida)]
+    if crecen is None and V.empty:
+        return
+    cols = st.columns(2, gap="large") if (crecen is not None and len(V)) else [st.container()]
+    i = 0
+    if crecen is not None:
+        Pu, Pa, ult, ant = crecen
+        with cols[i], st.container(border=True, height="stretch"):
+            titulo_ayuda("¿Qué temas ganan peso?",
+                         f"Compara qué parte de los acuerdos ocupó cada tema en {ult} y en {ant}. «+8 puntos» quiere "
+                         "decir que el tema pasó a ocupar 8 puntos porcentuales más de los acuerdos. Se compara el "
+                         "peso y no la cantidad, porque no todos los años tienen las mismas actas cargadas.")
+            comparacion_pais(Pu, Pa, txt_mas=f"Ganan peso en {ult}", txt_menos=f"Pierden peso en {ult}",
+                             txt_igual=f"Los temas pesan casi lo mismo en {ult} que en {ant}.")
+        i += 1
+    if len(V):
+        with cols[min(i, len(cols) - 1)], st.container(border=True, height="stretch"):
+            titulo_ayuda("Acuerdos con votación dividida",
+                         "Acuerdos que no fueron unánimes: al menos una persona votó en contra. Suelen ser los temas "
+                         "en los que el concejo no estuvo de acuerdo.")
+            st.markdown(f"**{plural(len(V), 'acuerdo', 'acuerdos')}** ({max(1, round(100 * len(V) / len(A)))} %) "
+                        "tuvieron votos en contra.")
+            tarjetas_acuerdos(V.sort_values("fecha", ascending=False), clave="divididos", por_pagina=4,
+                              mostrar_canton=True)
 
 
 def pagina_explorar():
@@ -1767,7 +1976,7 @@ def pagina_explorar():
         return
     c1, c2 = st.columns(2, gap="large")
     with c1:
-        with st.container(border=True):
+        with st.container(border=True, height="stretch"):
             titulo_ayuda("¿Sobre qué se decide?",
                          "Cada bloque es un **tema** del tesauro: mientras más grande, más acuerdos tiene. Los temas "
                          "con menos del 5 % se juntan en **Otros**. Para ver solo un tema, use el filtro **Tema** de "
@@ -1791,7 +2000,7 @@ def pagina_explorar():
             if vista_t == "Lista":
                 st.caption("Toque un tema para ver solo sus acuerdos en toda la página.")
     with c2:
-        with st.container(border=True):
+        with st.container(border=True, height="stretch"):
             titulo_ayuda("¿Dónde se decide?",
                          "Cada zona es un **cantón**. Mientras más oscuro, más acuerdos tomó. Pase el dedo o el "
                          "mouse sobre un cantón para ver su tema principal. Con «Tema más frecuente» cada cantón "
@@ -1803,6 +2012,7 @@ def pagina_explorar():
                      "«Ver un tema» puede ver solo los acuerdos de un tema. Un mes vacío puede ser un mes sin "
                      "actas cargadas.")
         linea_tiempo(A, "explorar")
+    secciones_extra_explorar(A, anio)
     with st.expander("Ver la tabla de cantones y temas", icon=":material/grid_on:"):
         H = df if prov == "Todas" else df[df.provincia == prov]
         H = H if anio == "Todos" else H[H.anio == anio]
@@ -1834,7 +2044,9 @@ def pagina_explorar():
                     unsafe_allow_html=True)
 
 
-def comparacion_pais(P, resto):
+def comparacion_pais(P, resto, txt_mas="Decide <b>más</b> que el país sobre",
+                     txt_menos="Decide <b>menos</b> que el país sobre",
+                     txt_igual="Sus temas pesan casi lo mismo que en el resto del país."):
     """Frases cortas: en qué temas el cantón decide más o menos que el promedio del país."""
     Pv, Rv = P[P.tema != tz.SIN_CLASIFICAR], resto[resto.tema != tz.SIN_CLASIFICAR]
     if Pv.empty or Rv.empty:
@@ -1855,15 +2067,15 @@ def comparacion_pais(P, resto):
             for t, v in serie.items())
     html = ""
     if len(mas):
-        html += f'<div class="dif-tit">Decide <b>más</b> que el país sobre</div>{filas(mas, NARANJA, "+")}'
+        html += f'<div class="dif-tit">{txt_mas}</div>{filas(mas, NARANJA, "+")}'
     if len(menos):
-        html += f'<div class="dif-tit">Decide <b>menos</b> que el país sobre</div>{filas(menos, "#7FA7BE", "−")}'
+        html += f'<div class="dif-tit">{txt_menos}</div>{filas(menos, "#7FA7BE", "−")}'
     if not html:
-        html = '<p class="dif-igual">Sus temas pesan casi lo mismo que en el resto del país.</p>'
+        html = f'<p class="dif-igual">{txt_igual}</p>'
     st.markdown(f'<div class="dif">{html}</div>', unsafe_allow_html=True)
 
 
-def tarjetas_acuerdos(P, clave: str, por_pagina: int = 8):
+def tarjetas_acuerdos(P, clave: str, por_pagina: int = 8, mostrar_canton: bool = False):
     """Acuerdos como tarjetas: fecha en palabras, título, tema y estado. Al tocar se lee el texto completo."""
     n = st.session_state.get(f"{clave}_n", por_pagina)
     html = ""
@@ -1872,6 +2084,8 @@ def tarjetas_acuerdos(P, clave: str, por_pagina: int = 8):
         tema_t = r.tema + (f" · {r.subtema}" if r.subtema else "")
         firme = '<span class="firme">✓ En firme</span>' if r.firme else ""
         votacion = f'<span class="vot">{esc(r.votacion)}</span>' if r.votacion else ""
+        if mostrar_canton:
+            fecha = f"{r.canton} · {fecha}"
         html += (f'<details class="acu"><summary><div class="acu-cab"><span class="fecha">{esc(fecha)}</span>'
                  f'<span class="tema" style="background:{color_tema(r.tema)}1F;color:{AZUL}">'
                  f'<i style="background:{color_tema(r.tema)}"></i>{esc(tema_t)}</span>{firme}</div>'
@@ -1969,19 +2183,21 @@ def pagina_canton():
         if P.empty:
             st.info("No hay acuerdos de este cantón en el año elegido.")
             return
-        t_res, t_asis, t_acu, t_comp = st.tabs([":material/insights: Resumen", ":material/groups: Asistencia",
-                                                ":material/description: Acuerdos",
-                                                ":material/share: Compartir y descargar"])
+        if st.session_state.get("tab_canton") not in (TAB_RES, TAB_ASIS, TAB_ACU, TAB_COMP, TAB_COMPARTIR):
+            st.session_state["tab_canton"] = TAB_RES
+        t_res, t_asis, t_acu, t_cmp, t_comp = st.tabs([TAB_RES, TAB_ASIS, TAB_ACU, TAB_COMP, TAB_COMPARTIR],
+                                                      key="tab_canton", on_change="rerun")
         with t_res:
+            ultima_sesion(P, elegido)
             c1, c2 = st.columns([1.15, 1], gap="medium")
-            with c1, st.container(border=True):
+            with c1, st.container(border=True, height="stretch"):
                 titulo_ayuda("Temas del cantón",
                              "Cada bloque es un tema: mientras más grande, más acuerdos tomó el concejo sobre ese tema.")
                 fig_m, _ = mosaico_temas(P, alto=340)
                 st.plotly_chart(fig_m, width="stretch", config={"displayModeBar": False, "staticPlot": True},
                                 key="g_mosaico_canton")
                 nota_sin_clasificar(P)
-            with c2, st.container(border=True):
+            with c2, st.container(border=True, height="stretch"):
                 titulo_ayuda("¿En qué se diferencia del país?",
                              "Compara cuánto pesa cada tema en este cantón con el promedio de los demás cantones. "
                              "Por ejemplo, «+27 puntos» quiere decir que ese tema ocupa 27 puntos porcentuales más "
@@ -1991,7 +2207,7 @@ def pagina_canton():
                 titulo_ayuda("Subtemas",
                              "Dentro de cada tema, en qué asuntos concretos decidió el concejo. La barra más larga es "
                              "el subtema con más acuerdos de ese tema.")
-                tarjetas_subtemas(P)
+                tarjetas_subtemas(P, elegido)
             with st.container(border=True):
                 titulo_ayuda("Acuerdos por mes",
                              "Cuántos acuerdos tomó el concejo de este cantón cada mes. Con «Ver un tema» puede ver solo "
@@ -2001,8 +2217,15 @@ def pagina_canton():
             seccion_asistencia(elegido, anio, P.acta_id.nunique())
         with t_acu:
             titulo_ayuda("Acuerdos del cantón",
-                         "Los acuerdos más recientes. Toque uno para leer su texto completo, la sesión y la votación.")
-            tarjetas_acuerdos(P.sort_values("fecha", ascending=False), clave=f"acu_{elegido}_{anio}")
+                         "Busque por palabra o escoja un tema y un subtema. Toque un acuerdo para leer su texto "
+                         "completo, la sesión y la votación.")
+            R = filtros_acuerdos(P, elegido)
+            if R.empty:
+                st.info("Ningún acuerdo coincide con la búsqueda.", icon=":material/search_off:")
+            else:
+                tarjetas_acuerdos(R.sort_values("fecha", ascending=False), clave=f"acu_{elegido}")
+        with t_cmp:
+            comparar_cantones(elegido, anio, lista_c)
         with t_comp:
             k1, k2 = st.columns([1.9, 1], gap="medium")
             with k1, st.container(border=True, key="caja_compartir"):
