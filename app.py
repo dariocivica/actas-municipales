@@ -328,6 +328,9 @@ details.lm[open] summary {{ background: {AIRE}; }}
 .lm-cuerpo {{ padding: 4px 8px 12px 62px; }}
 .lm-cuerpo p {{ color: #3D5A6E; font-size: 14.5px; line-height: 1.55; margin: 6px 0; }}
 .lm-pie {{ color: {GRIS_TEXTO}; font-size: 12px; }}
+.acta-orig {{ color: #2C6A8C !important; font-weight: 700; text-decoration: none; white-space: nowrap; }}
+.acta-orig:hover {{ text-decoration: underline; }}
+.acta-orig span {{ font-size: 14px; vertical-align: -2px; }}
 .st-key-idx_movil {{ display: none; }}
 @media (max-width: 640px) {{ .st-key-idx_acu {{ display: none; }} .st-key-idx_movil {{ display: block; }}
   .lm-cuerpo {{ padding-left: 8px; }} }}
@@ -759,6 +762,10 @@ def texto_tesauro() -> str:
 try:
     df_todos = almacen.acuerdos_df()
     actas_todas = almacen.actas_df()
+    if "url" not in actas_todas:
+        actas_todas["url"] = ""
+    actas_todas["url"] = actas_todas["url"].fillna("")
+    df_todos["url"] = df_todos.acta_id.map(actas_todas.set_index("id")["url"]).fillna("") if len(actas_todas) else ""
     asis_todos = almacen.asistencia_df()
     try:
         IGNORADOS = set(json.loads(almacen.leer_config("control_ignorados") or "[]"))
@@ -2348,7 +2355,8 @@ def tarjetas_acuerdos(P, clave: str, por_pagina: int = 8, mostrar_canton: bool =
                  + (f'<div class="acu-adel">{esc(_adelanto(r.texto))}<b>Leer completo</b></div>' if adelanto else "")
                  + '</summary>'
                  f'<div class="acu-cuerpo"><p>{esc(r.texto or "Sin texto.")}</p>'
-                 f'<div class="acu-pie">{esc(r.sesion or "")} · Acuerdo {esc(r.numero or "s. n.")} {votacion}</div>'
+                 f'<div class="acu-pie">{esc(r.sesion or "")} · Acuerdo {esc(r.numero or "s. n.")} {votacion}'
+                 f'{_enlace_original(r)}</div>'
                  f'</div></details>')
     st.markdown(f'<div class="acu-lista">{html}</div>', unsafe_allow_html=True)
     if len(P) > n:
@@ -2356,6 +2364,14 @@ def tarjetas_acuerdos(P, clave: str, por_pagina: int = 8, mostrar_canton: bool =
                      icon=":material/expand_more:"):
             st.session_state[f"{clave}_n"] = n + por_pagina * 2
             st.rerun()
+
+
+def _enlace_original(r) -> str:
+    u = str(getattr(r, "url", "") or "")
+    if not u.lower().startswith(("http://", "https://")):
+        return ""
+    return (f' · <a href="{esc(u)}" target="_blank" rel="noopener" class="acta-orig">Ver acta original '
+            f'<span style="font-family:\'Material Symbols Rounded\'">open_in_new</span></a>')
 
 
 MESES_LARGOS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "setiembre",
@@ -2390,7 +2406,7 @@ def lista_por_mes(P, clave: str, por_pagina: int = 15, mostrar_tema: bool = True
         html += (f'<details class="lm"><summary><div class="lm-d">{dia}</div><div class="lm-t">{esc(r.titulo)}'
                  f'{etiqueta}</div>{firme}</summary><div class="lm-cuerpo"><p>{esc(r.texto or "Sin texto.")}</p>'
                  f'<div class="lm-pie">{esc(r.sesion or "Sesión sin número")} · Acuerdo {esc(r.numero or "s. n.")}'
-                 f'{votacion}</div></div></details>')
+                 f'{votacion}{_enlace_original(r)}</div></div></details>')
     st.markdown(f'<div class="lm-lista">{html}</div>', unsafe_allow_html=True)
     if len(P) > n:
         if st.button(f"Ver más acuerdos ({len(P) - n} más)", key=f"{clave}_mas", type="tertiary",
@@ -2936,9 +2952,28 @@ def seccion_cargar():
     if not terminos:
         st.warning("Primero guarde su tesauro en la pestaña **Tesauro**.")
     canton_dado = st.selectbox("Cantón de estas actas", ["(detectar automáticamente)"] + CANTONES)
-    # La clave cambia después de cada proceso: así los archivos subidos se descartan de la memoria
-    archivos = st.file_uploader("Actas", type=["pdf", "docx", "txt"], accept_multiple_files=True,
-                                key=f"subida_{st.session_state.get('subida_n', 0)}")
+    modo = st.segmented_control("¿Cómo quiere cargar las actas?", ["Subir archivos", "Pegar enlaces"],
+                                default="Subir archivos", key="modo_carga") or "Subir archivos"
+    archivos, enlaces = [], []
+    if modo == "Subir archivos":
+        # La clave cambia después de cada proceso: así los archivos subidos se descartan de la memoria
+        archivos = st.file_uploader("Actas", type=["pdf", "docx", "txt"], accept_multiple_files=True,
+                                    key=f"subida_{st.session_state.get('subida_n', 0)}")
+    else:
+        texto_enl = st.text_area(
+            "Enlaces a las actas publicadas", height=130, key=f"enlaces_{st.session_state.get('subida_n', 0)}",
+            placeholder="Pegue un enlace por línea, por ejemplo:\nhttps://www.municipalidad.go.cr/actas/ordinaria-12-2026.pdf",
+            help="Sirven enlaces directos a PDF, Word o texto, y enlaces de Google Drive o Dropbox compartidos "
+                 "como «cualquier persona con el enlace». El archivo se descarga en el servidor, se lee y se "
+                 "descarta: solo se guarda el enlace, para mostrar «Ver acta original».")
+        crudos = [x.strip() for x in re.split(r"[\n\r]+", texto_enl or "") if x.strip()]
+        enlaces = list(dict.fromkeys(x for x in crudos if re.match(r"https?://", x, re.I)))
+        malos = [x for x in crudos if not re.match(r"https?://", x, re.I)]
+        if malos:
+            st.caption(f":material/warning: Se ignorarán {len(malos)} línea(s) que no son enlaces (deben empezar con "
+                       "http:// o https://).")
+        elif enlaces:
+            st.caption(f"{plural(len(enlaces), 'enlace listo', 'enlaces listos')} para procesar.")
     publicar_ya = solo_asis = False
     if puede("usuarios"):
         publicar_ya = st.checkbox("Publicar de inmediato, sin pasar por revisión", value=False,
@@ -2946,8 +2981,9 @@ def seccion_cargar():
         solo_asis = st.checkbox("Si un acta ya estaba cargada, agregarle solo la lista de asistencia", value=True,
                                 help="Sirve para las actas que subió antes de que existiera la asistencia. "
                                      "Los acuerdos no se duplican. Revise el resultado en la pestaña «Corregir asistencia».")
-    if st.button("Procesar actas", type="primary", disabled=not archivos or not terminos, icon=":material/auto_awesome:"):
-        lote = [(f.name, f.getvalue()) for f in archivos]
+    if st.button("Procesar actas", type="primary", disabled=not (archivos or enlaces) or not terminos,
+                 icon=":material/auto_awesome:"):
+        lote = [(f.name, f.getvalue()) for f in archivos] + [(u, None) for u in enlaces]
         canton_f = "" if canton_dado.startswith("(") else canton_dado
         cola.recibir(lote, canton_f, quien(), publicar_ya, solo_asis, terminos)
         almacen.registrar(quien(), "Envió actas a procesar", f"{len(lote)} archivo(s)")
@@ -3278,7 +3314,8 @@ def seccion_revision():
         subido = pd.to_datetime(a.creado, unit="s").strftime("%d/%m/%Y") if a.creado else ""
         st.markdown(f'<div class="rev-cab"><b>{esc(a.canton or "Sin cantón")} · {esc(a.sesion or "Sesión sin número")}'
                     f'{" · " + esc(fecha_palabras(a.fecha)) if a.fecha else ""}</b>'
-                    f'<span>{esc(a.archivo)} · subida por {esc(a.subido_por or "—")} el {subido}</span></div>',
+                    f'<span>{esc(a.archivo)} · subida por {esc(a.subido_por or "—")} el {subido}'
+                    f'{_enlace_original(a)}</span></div>',
                     unsafe_allow_html=True)
         chequeos = [(bool(a.canton) and a.canton in CANTONES, "Cantón detectado", "Revise el cantón"),
                     (bool(a.fecha) and bool(re.search(r"\d", a.sesion or "")), "Fecha y número de sesión",

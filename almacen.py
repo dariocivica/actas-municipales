@@ -53,7 +53,10 @@ MIGRACIONES = ["ALTER TABLE acuerdos ADD COLUMN manual INTEGER DEFAULT 0",
                "ALTER TABLE actas ADD COLUMN estado TEXT DEFAULT 'publicada'",
                "ALTER TABLE actas ADD COLUMN huella TEXT",
                "ALTER TABLE actas ADD COLUMN revisado_por TEXT",
-               "ALTER TABLE actas ADD COLUMN revisado_en REAL"]
+               "ALTER TABLE actas ADD COLUMN revisado_en REAL",
+               # Enlace al acta original publicada en línea (no se guarda el archivo, solo su dirección)
+               "ALTER TABLE actas ADD COLUMN url TEXT",
+               "ALTER TABLE cola ADD COLUMN url TEXT"]
 
 
 def _url() -> str:
@@ -88,7 +91,7 @@ def es_nube() -> bool:
 
 
 def guardar_acta(archivo: str, resultado: dict, subido_por: str = "", huella: str = "",
-                 estado: str = "borrador") -> str:
+                 estado: str = "borrador", url: str = "") -> str:
     """Guarda el acta y sus acuerdos. Por defecto queda como borrador hasta que un Administrador la apruebe.
     El archivo original NO se guarda: solo el texto de los acuerdos y una huella digital para detectar repetidas."""
     acta_id = uuid.uuid4().hex
@@ -96,11 +99,12 @@ def guardar_acta(archivo: str, resultado: dict, subido_por: str = "", huella: st
     prov = provincia_de(canton)
     with motor().begin() as con:
         con.execute(text("""INSERT INTO actas (id, archivo, canton, provincia, sesion, fecha, n_acuerdos, creado,
-                            subido_por, estado, huella)
-                            VALUES (:id, :archivo, :canton, :prov, :sesion, :fecha, :n, :creado, :por, :est, :hue)"""),
+                            subido_por, estado, huella, url)
+                            VALUES (:id, :archivo, :canton, :prov, :sesion, :fecha, :n, :creado, :por, :est, :hue,
+                            :url)"""),
                     dict(id=acta_id, archivo=archivo, canton=canton, prov=prov, sesion=resultado["sesion"],
                          fecha=resultado["fecha"], n=len(resultado["acuerdos"]), creado=time.time(),
-                         por=subido_por, est=estado, hue=huella))
+                         por=subido_por, est=estado, hue=huella, url=url or ""))
         filas = [dict(id=uuid.uuid4().hex, acta_id=acta_id, canton=canton, prov=prov, fecha=resultado["fecha"],
                       sesion=resultado["sesion"], numero=a["numero"], titulo=a["titulo"], texto=a["texto"],
                       tema=a["tema"], subtema=a["subtema"], votacion=a["votacion"], firme=int(a["firme"]))
@@ -169,6 +173,16 @@ def acta_por_huella(huella: str):
     with motor().connect() as con:
         fila = con.execute(text("SELECT archivo, canton, creado, subido_por, estado, id FROM actas WHERE huella=:h"),
                            dict(h=huella)).fetchone()
+    return dict(zip(["archivo", "canton", "creado", "subido_por", "estado", "id"], fila)) if fila else None
+
+
+def acta_por_url(url: str):
+    """Si ya existe un acta cargada desde ese mismo enlace, devuelve sus datos."""
+    if not url:
+        return None
+    with motor().connect() as con:
+        fila = con.execute(text("SELECT archivo, canton, creado, subido_por, estado, id FROM actas WHERE url=:u"),
+                           dict(u=url)).fetchone()
     return dict(zip(["archivo", "canton", "creado", "subido_por", "estado", "id"], fila)) if fila else None
 
 
@@ -316,13 +330,14 @@ def verificar(usuario: str, clave: str):
     return {"usuario": fila[0], "nombre": fila[1] or fila[0], "rol": fila[2]}
 
 
-def encolar(archivo: str, texto: str, canton_dado: str, huella: str, subido_por: str, publicar: bool) -> None:
+def encolar(archivo: str, texto: str, canton_dado: str, huella: str, subido_por: str, publicar: bool,
+            url: str = "") -> None:
     with motor().begin() as con:
         con.execute(text("DELETE FROM cola WHERE huella=:h"), dict(h=huella))
         con.execute(text("""INSERT INTO cola (id, archivo, canton_dado, texto, huella, subido_por, publicar, creado,
-                            intentos, error) VALUES (:i, :a, :c, :t, :h, :s, :p, :cr, 0, '')"""),
+                            intentos, error, url) VALUES (:i, :a, :c, :t, :h, :s, :p, :cr, 0, '', :u)"""),
                     dict(i=uuid.uuid4().hex, a=archivo, c=canton_dado, t=texto, h=huella, s=subido_por,
-                         p=int(publicar), cr=time.time()))
+                         p=int(publicar), cr=time.time(), u=url or ""))
 
 
 def cola_df() -> pd.DataFrame:
@@ -333,10 +348,10 @@ def cola_df() -> pd.DataFrame:
 
 def cola_siguientes(limite: int = 50) -> list[dict]:
     with motor().connect() as con:
-        filas = con.execute(text("SELECT id, archivo, canton_dado, texto, huella, subido_por, publicar, intentos "
+        filas = con.execute(text("SELECT id, archivo, canton_dado, texto, huella, subido_por, publicar, intentos, url "
                                  "FROM cola WHERE intentos < 3 ORDER BY creado LIMIT :n"), dict(n=limite)).fetchall()
-    return [dict(zip(["id", "archivo", "canton_dado", "texto", "huella", "subido_por", "publicar", "intentos"], f))
-            for f in filas]
+    return [dict(zip(["id", "archivo", "canton_dado", "texto", "huella", "subido_por", "publicar", "intentos", "url"],
+                     f)) for f in filas]
 
 
 def quitar_de_cola(cola_id: str) -> None:

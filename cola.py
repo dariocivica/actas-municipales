@@ -4,8 +4,12 @@ Solo se guarda el TEXTO del acta (nunca el PDF). Cuando la aplicación se abre y
 segundo plano lee las actas de la cola una por una y las deja en Revisión (o publicadas, si así se pidió).
 """
 import hashlib
+import re
 import threading
 import time
+from urllib.parse import unquote, urlparse
+
+import requests
 
 import almacen
 import extractor
@@ -15,9 +19,11 @@ _candado = threading.Lock()
 ESTADO = {"lotes": {}, "hilo": None, "hilo_rec": None, "ultima_revision": 0.0, "pausa_hasta": 0.0, "procesadas": 0,
           "ultimo_error": "", "trabajando_en": "", "preparando": []}
 RESULTADOS = []  # [{momento, archivo, quien, tipo, mensaje}] lo más reciente al final (máximo 200)
+_ALIAS = {}  # nombre del archivo descargado -> enlace que pegó la persona (para el contador de la tanda)
 
 
 def _resultado(archivo: str, quien: str, tipo: str, mensaje: str) -> None:
+    archivo = _ALIAS.get(archivo, archivo)
     RESULTADOS.append({"momento": time.time(), "archivo": archivo, "quien": quien, "tipo": tipo, "mensaje": mensaje})
     del RESULTADOS[:-200]
 REVISAR_CADA = 600      # segundos entre revisiones automáticas de la cola
@@ -71,7 +77,8 @@ def _procesar(terminos: list) -> None:
                                f"{e} (se volverá a intentar)")
                     continue
                 estado = "publicada" if item["publicar"] else "borrador"
-                almacen.guardar_acta(item["archivo"], res, item["subido_por"] or "", item["huella"], estado)
+                almacen.guardar_acta(item["archivo"], res, item["subido_por"] or "", item["huella"], estado,
+                                 url=item.get("url") or "")
                 almacen.quitar_de_cola(item["id"])
                 almacen.registrar(item["subido_por"] or "cola", "Cargó acta",
                                   f"{item['archivo']} · {res['canton']} · {len(res['acuerdos'])} acuerdos · "
@@ -116,17 +123,81 @@ def iniciar(terminos: list, forzar: bool = False) -> bool:
     return True
 
 
+MAX_DESCARGA = 60 * 1024 * 1024  # 60 MB por acta
+TIPOS_OK = (".pdf", ".docx", ".txt")
+
+
+def _enlace_directo(url: str) -> str:
+    """Convierte enlaces de Google Drive y Dropbox en enlaces de descarga directa."""
+    m = re.search(r"drive\.google\.com/(?:file/d/|open\?id=|uc\?(?:.*&)?id=)([\w-]+)", url)
+    if m:
+        return f"https://drive.google.com/uc?export=download&id={m.group(1)}"
+    if "dropbox.com" in url:
+        limpio = re.sub(r"[?&]dl=0", "", url)
+        return limpio + ("&" if "?" in limpio else "?") + "dl=1"
+    return url
+
+
+def descargar(url: str) -> tuple[str, bytes]:
+    """Descarga el acta de un enlace. Devuelve (nombre del archivo, contenido). Lanza ValueError si no se puede."""
+    try:
+        r = requests.get(_enlace_directo(url), timeout=90, stream=True, allow_redirects=True,
+                         headers={"User-Agent": "Mozilla/5.0 (compatible; CivicaActas/1.0; +https://civicacr.com)"})
+    except requests.RequestException as e:
+        raise ValueError(f"No se pudo abrir el enlace ({e.__class__.__name__}). Revise que la página esté en línea.")
+    if r.status_code >= 400:
+        raise ValueError(f"La página respondió con error {r.status_code}. Revise el enlace.")
+    tipo = r.headers.get("Content-Type", "").lower()
+    disp = r.headers.get("Content-Disposition", "")
+    m = re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";]+)', disp, re.I)
+    nombre = unquote(m.group(1)) if m else unquote(urlparse(r.url).path.rsplit("/", 1)[-1]) or "acta"
+    datos = bytearray()
+    for trozo in r.iter_content(1024 * 256):
+        datos += trozo
+        if len(datos) > MAX_DESCARGA:
+            raise ValueError("El archivo pesa más de 60 MB.")
+    datos = bytes(datos)
+    if datos[:4] == b"%PDF":
+        return (nombre if nombre.lower().endswith(".pdf") else nombre + ".pdf"), datos
+    if datos[:2] == b"PK" and ("word" in tipo or nombre.lower().endswith(".docx")):
+        return (nombre if nombre.lower().endswith(".docx") else nombre + ".docx"), datos
+    if "text/plain" in tipo:
+        return (nombre if nombre.lower().endswith(".txt") else nombre + ".txt"), datos
+    if "html" in tipo or datos.lstrip()[:1] == b"<":
+        raise ValueError("El enlace abre una página web, no el archivo del acta. Abra el acta en su navegador y "
+                         "copie el enlace del PDF (el que termina en .pdf o descarga el archivo).")
+    raise ValueError("El enlace no lleva a un PDF, Word ni texto.")
+
+
 def _recibir(archivos: list, canton_dado: str, quien: str, publicar: bool, solo_asis: bool, terminos: list) -> None:
-    """En el servidor: saca el texto de cada archivo, lo deja en la cola y luego lee la cola con la IA.
-    Sigue trabajando aunque la persona cierre la página o se apague su pantalla."""
+    """En el servidor: descarga los enlaces, saca el texto de cada archivo, lo deja en la cola y luego lee la cola
+    con la IA. Sigue trabajando aunque la persona cierre la página o se apague su pantalla.
+    «archivos» es una lista de (nombre, bytes) o de (enlace, None)."""
     for nombre, datos in archivos:
+        url = ""
         ESTADO["preparando"].append(nombre)
         try:
+            if datos is None:  # es un enlace: se descarga aquí, en el servidor
+                url = nombre
+                previa_u = almacen.acta_por_url(url)
+                if previa_u:
+                    _resultado(nombre, quien, "aviso", f"Ese enlace ya se había cargado ({previa_u['canton']}). "
+                                                       "No se volvió a procesar.")
+                    continue
+                ESTADO["preparando"][-1] = f"{nombre} (descargando)"
+                try:
+                    nombre_arch, datos = descargar(url)
+                except ValueError as e:
+                    _resultado(nombre, quien, "error", str(e))
+                    continue
+                ESTADO["preparando"][-1] = nombre
+            else:
+                nombre_arch = nombre
             huella = hashlib.sha256(datos).hexdigest()
             previa = almacen.acta_por_huella(huella)
             if previa and solo_asis:
                 try:
-                    lista = extractor.solo_asistencia(nombre, datos)
+                    lista = extractor.solo_asistencia(nombre_arch, datos)
                     n_p = almacen.guardar_asistencia(previa["id"], lista) if lista else 0
                     almacen.registrar(quien, "Agregó asistencia a un acta", f"{nombre} · {n_p} personas")
                     _resultado(nombre, quien, "ok" if n_p else "aviso",
@@ -147,7 +218,7 @@ def _recibir(archivos: list, canton_dado: str, quien: str, publicar: bool, solo_
                                                    "procesar.")
                 continue
             try:
-                texto = extractor.extraer_texto(nombre, datos)
+                texto = extractor.extraer_texto(nombre_arch, datos)
             except ia.CuotaAgotada:
                 _resultado(nombre, quien, "error", "Es un escaneo y la IA ya no tiene cuota hoy para leerlo. "
                                                    "Vuelva a subirlo mañana.")
@@ -158,9 +229,12 @@ def _recibir(archivos: list, canton_dado: str, quien: str, publicar: bool, solo_
             if len("".join(texto.split())) < 200:
                 _resultado(nombre, quien, "error", "No se encontró texto en el archivo.")
                 continue
-            almacen.encolar(nombre, texto, canton_dado, huella, quien, publicar)
+            almacen.encolar(nombre_arch if not url else nombre_arch, texto, canton_dado, huella, quien, publicar,
+                            url=url)
+            if url:  # el resultado final se informa con el nombre que la persona ve (el enlace)
+                _ALIAS[nombre_arch] = url
         finally:
-            ESTADO["preparando"].remove(nombre)
+            ESTADO["preparando"].pop()
         del datos
     ESTADO["pausa_hasta"] = 0.0
     if not ia.cuota_agotada_hoy():
