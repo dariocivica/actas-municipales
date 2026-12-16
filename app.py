@@ -2351,7 +2351,7 @@ def seccion_cargar():
                                   help="Solo para Administradores. Úselo cuando ya revisó el acta por otro medio.")
         solo_asis = st.checkbox("Si un acta ya estaba cargada, agregarle solo la lista de asistencia", value=True,
                                 help="Sirve para las actas que subió antes de que existiera la asistencia. "
-                                     "Los acuerdos no se duplican. Revise el resultado en la pestaña Asistencia.")
+                                     "Los acuerdos no se duplican. Revise el resultado en la pestaña «Corregir asistencia».")
     if st.button("Procesar actas", type="primary", disabled=not archivos or not terminos, icon=":material/auto_awesome:"):
         import hashlib
         for f in archivos:
@@ -2989,7 +2989,10 @@ def seccion_control():
 
 
 def seccion_asistencia_admin():
-    st.write("Corrija la lista de asistencia de un acta ya publicada, o revise la que se agregó a actas viejas.")
+    st.markdown("**¿Para qué sirve?** Cuando se carga un acta, la IA lee también la **lista de asistencia**: quién estuvo "
+                "presente, quién faltó y quién sustituyó a quién. Esa información se publica en **Mi cantón → "
+                "Asistencia**. Si la IA se equivocó en un nombre, un cargo o si alguien estuvo o no, aquí lo corrige.")
+    st.caption("Cómo hacerlo: escoja el acta, corrija la tabla (puede agregar o borrar filas) y toque «Guardar asistencia».")
     pub = actas_todas[actas_todas.estado == "publicada"].copy()
     if pub.empty:
         st.info("Todavía no hay actas publicadas.")
@@ -3096,7 +3099,7 @@ def seccion_lista_control():
             "check": st.column_config.CheckboxColumn("✓", help="Confirmada", width="small"),
             "canton": "Cantón", "sesion": "Sesión", "fecha": "Fecha",
             "estado": st.column_config.TextColumn("Estado", help="«Falta»: según la numeración, esta sesión no se "
-                                                  "ha subido. «No existe»: se marcó en Control de actas."),
+                                                  "ha subido. «No existe»: se marcó como sin sesión."),
             "nota": st.column_config.TextColumn("Nota", help="Ej.: se solicitó a la municipalidad el 5/1",
                                                 width="medium"),
             "quien": "Marcó", "cuando": "Fecha de marca"})
@@ -3380,7 +3383,7 @@ def seccion_calendario():
                                                             help="Números de sesión que se saltan entre las actas subidas."),
            "Sin fecha": st.column_config.TextColumn("Sin fecha", width="small",
                                                     help="Actas sin fecha legible: no se pueden ubicar en el calendario. "
-                                                         "Corríjalas en «Control de actas».")}
+                                                         "Corríjalas abajo, en «Actas sin número o sin fecha».")}
     for col in columnas:
         cfg[col] = st.column_config.TextColumn(etiqueta[col], width=54 if tipo == "Ordinaria" else 80)
     sel = st.dataframe(V.style.apply(pintar, axis=0), hide_index=True, width="stretch",
@@ -3465,6 +3468,67 @@ def seccion_calendario():
             st.rerun()
 
 
+def corregir_sin_numero():
+    """Actas cuyo número de sesión o fecha no se pudieron leer: no aparecen bien en el calendario."""
+    prep = control.preparar(actas_todas) if len(actas_todas) else actas_todas
+    if prep.empty:
+        return
+    malas = prep[prep.num.isna() | prep.semana.isna()].sort_values(["canton", "fecha"])
+    if malas.empty:
+        return
+    with st.expander(f"Actas sin número o sin fecha ({len(malas)})", icon=":material/edit_calendar:"):
+        st.caption("La IA no pudo leer el número de sesión o la fecha de estas actas, así que no se pueden ubicar en el "
+                   "calendario. Escriba el tipo y número (ej. «Ordinaria 12-2026») y la fecha (AAAA-MM-DD).")
+        for x in malas.head(40).itertuples():
+            c1, c2, c3 = st.columns([2.2, 1.2, 0.8], vertical_alignment="bottom")
+            ses = c1.text_input(f"{x.canton} · {x.archivo}", value=x.sesion or "", key=f"cs_{x.id}",
+                                placeholder="Ordinaria 12-2026")
+            fec = c2.text_input("Fecha", value=x.fecha or "", key=f"cf_{x.id}", placeholder="2026-03-02")
+            if c3.button("Guardar", key=f"cg_{x.id}", width="stretch"):
+                if fec and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", fec.strip()):
+                    st.error("La fecha debe tener la forma AAAA-MM-DD, por ejemplo 2026-03-02.")
+                else:
+                    almacen.cambiar_sesion(x.id, ses.strip(), fec.strip() or None)
+                    almacen.registrar(quien(), "Corrigió número o fecha de sesión", f"{x.archivo} → {ses} {fec}")
+                    st.rerun()
+        if len(malas) > 40:
+            st.caption(f"Se muestran 40 de {len(malas)}.")
+
+
+def _cargar_y_lista():
+    seccion_cargar()
+    st.divider()
+    st.markdown("#### Actas cargadas")
+    st.caption("Es solo la lista de actas procesadas: los documentos no se guardan, únicamente sus acuerdos.")
+    seccion_actas()
+
+
+def _calendario_completo():
+    seccion_calendario()
+    corregir_sin_numero()
+
+
+def _calidad_y_visitas():
+    seccion_calidad()
+    st.divider()
+    st.markdown("#### Visitas")
+    seccion_visitas()
+
+
+def _tesauro_y_reclasificar():
+    seccion_tesauro()
+    st.divider()
+    st.markdown("#### Revisión con IA")
+    seccion_reclasificar()
+
+
+def _usuarios_y_bitacora():
+    seccion_usuarios()
+    st.divider()
+    st.markdown("#### Bitácora")
+    seccion_bitacora()
+
+
 def pagina_admin():
     barra_superior()
     if "tesauro_aviso" in st.session_state:
@@ -3472,16 +3536,16 @@ def pagina_admin():
         st.toast(f"Tesauro guardado · {n_c} acuerdos actualizados. Detalle en la pestaña Tesauro." if n_c else
                  "Tesauro guardado · ningún acuerdo necesitó cambios.", icon=":material/task_alt:")
     cabecera("Equipo", "Administración", "Cargue actas, revíselas antes de publicarlas y cuide la calidad.")
-    secciones = [("Cargar actas", seccion_cargar), ("Actas cargadas", seccion_actas)]
+    secciones = [("Cargar actas", _cargar_y_lista)]
     if puede("usuarios"):
         secciones.append((f"Revisión ({len(PENDIENTES)})" if len(PENDIENTES) else "Revisión", seccion_revision))
-        secciones.append(("Asistencia", seccion_asistencia_admin))
-    secciones.insert(2, ("Control de actas", seccion_control))
-    secciones.insert(2, ("Calendario de sesiones", seccion_calendario))
-    secciones += [("Acuerdos publicados", seccion_acuerdos_publicados), ("Calidad", seccion_calidad),
-                  ("Visitas", seccion_visitas), ("Tesauro", seccion_tesauro), ("Reclasificar", seccion_reclasificar)]
+    secciones += [("Calendario de sesiones", _calendario_completo),
+                  ("Acuerdos publicados", seccion_acuerdos_publicados)]
     if puede("usuarios"):
-        secciones += [("Usuarios", seccion_usuarios), ("Bitácora", seccion_bitacora)]
+        secciones.append(("Corregir asistencia", seccion_asistencia_admin))
+    secciones += [("Calidad y visitas", _calidad_y_visitas), ("Tesauro", _tesauro_y_reclasificar)]
+    if puede("usuarios"):
+        secciones.append(("Usuarios y bitácora", _usuarios_y_bitacora))
     sub = st.tabs([n for n, _ in secciones])
     for pestana, (_, funcion) in zip(sub, secciones):
         with pestana:
