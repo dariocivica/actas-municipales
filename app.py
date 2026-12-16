@@ -298,16 +298,14 @@ details.acu[open] .acu-adel {{ display: none; }}
 .cq-r .v {{ text-align: right; font-weight: 800; }}
 .cq-vacio {{ color: {GRIS_TEXTO}; font-size: 13px; }}
 @media (max-width: 640px) {{ .cq-k {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }} }}
-.mc {{ overflow-x: auto; }}
-.mc table {{ width: 100%; border-collapse: collapse; font-size: 14px; color: {AZUL}; }}
-.mc th, .mc td {{ border: 0 !important; border-bottom: 1px solid {LINEA} !important; padding: 8px 6px; text-align: left;
-  white-space: nowrap; }}
-.mc th {{ font-size: 12.5px; color: {GRIS_TEXTO}; font-weight: 700; }}
-.mc td.c {{ font-weight: 800; }}
-.mc tr:last-child td {{ border-bottom: 0 !important; }}
-.mc-e {{ font-size: 12.5px; font-weight: 700; border-radius: 999px; padding: 2px 10px; }}
-.mc-e.ok {{ background: #E1F2EF; color: #2E6B64; }} .mc-e.wa {{ background: #FBE6DC; color: #9A3F18; }}
-.mc-e.al {{ background: #E3EEF2; color: {AZUL}; }}
+.st-key-mis_cantones {{ gap: 6px; }}
+.mc-h {{ display: flex; align-items: baseline; gap: 10px; }}
+.mc-h b {{ font-size: 17px; font-weight: 800; color: {AZUL}; }} .mc-h span {{ font-size: 12.5px; color: {GRIS_TEXTO}; }}
+.mc-bar {{ display: flex; height: 10px; border-radius: 6px; overflow: hidden; background: {AIRE}; margin-top: 6px; }}
+.mc-bar i {{ display: block; height: 100%; }}
+.mc-l {{ display: flex; flex-wrap: wrap; gap: 6px; }}
+.mc-l span {{ font-size: 13px; color: #33475B; background: {AIRE}; border-radius: 8px; padding: 4px 10px; }}
+.mc-l b {{ color: {AZUL}; }}
 .lm-lista {{ margin: 2px 0 6px; }}
 .lm-mes {{ display: flex; align-items: center; gap: 10px; margin: 16px 0 2px; font-size: 13px; font-weight: 800;
   color: #2C6A8C; }}
@@ -4422,7 +4420,7 @@ def _ver_mis_cantones_calendario(anio: str):
 
 
 def panel_mis_cantones():
-    """Cantones asignados a la persona que entró, con el estado de cada uno."""
+    """Franja compacta con el avance de los cantones asignados a la persona que entró."""
     import datetime as _dt
     yo = quien()
     asig = _leer_asignaciones()
@@ -4436,7 +4434,7 @@ def panel_mis_cantones():
     completos = _leer_completos()
     semanas = _semanas_del_anio(anio)
     lunes_actual = hoy - _dt.timedelta(days=hoy.weekday())
-    filas, n_ok = "", 0
+    grupos = {"Completos": [], "En proceso": [], "Sin actas todavía": []}
     for c in mios:
         P_c = prep[prep.canton == c] if len(prep) else prep
         Y = P_c[(P_c.anio_s == anio) & (P_c.tipo.replace("", "Ordinaria") == "Ordinaria")] if len(P_c) else P_c
@@ -4447,35 +4445,41 @@ def panel_mis_cantones():
         esperadas = [k for k, d in semanas if inicio and k >= inicio and d < lunes_actual
                      and control.clave_semana(c, k) not in IGNORADOS]
         hechas = sum(1 for k in esperadas if k in con_sem)
-        ok = f"{c}|{anio}" in completos
-        n_ok += ok
-        faltan = 0 if ok else len(esperadas) - hechas
         ult = P_c.fecha[P_c.fecha != ""].max() if len(P_c) and (P_c.fecha != "").any() else ""
         pend = int((PENDIENTES.canton == c).sum()) if len(PENDIENTES) else 0
-        if ok:
-            estado = '<span class="mc-e ok">✅ Completo</span>'
-        elif faltan:
-            estado = f'<span class="mc-e wa">Faltan {faltan}</span>'
+        det = (f"{hechas} de {len(esperadas)}" if esperadas else "") + \
+              (f" · última {fecha_palabras(ult)[:-5]}" if ult else "") + (f" · {pend} por revisar" if pend else "")
+        if f"{c}|{anio}" in completos:
+            grupos["Completos"].append((c, det))
+        elif len(Y) or pend:
+            grupos["En proceso"].append((c, det))
         else:
-            estado = '<span class="mc-e al">Al día</span>'
-        filas += (f'<tr><td class="c">{esc(c)}</td><td>{estado}</td>'
-                  f'<td><b>{hechas}</b> de {len(esperadas)}' if esperadas else
-                  f'<tr><td class="c">{esc(c)}</td><td>{estado}</td><td>—')
-        filas += (f'</td><td>{esc(fecha_palabras(ult)) if ult else "—"}</td>'
-                  f'<td>{f"<b>{pend}</b> por revisar" if pend else "—"}</td></tr>')
+            grupos["Sin actas todavía"].append((c, det))
+    n = len(mios)
+    nc, npr = len(grupos["Completos"]), len(grupos["En proceso"])
     with st.container(border=True, key="mis_cantones"):
-        c1, c2 = st.columns([3, 1.3], vertical_alignment="center")
-        c1.markdown(f"#### Mis cantones · {len(mios)}")
-        c1.caption(f"Sesiones ordinarias de {anio}. {n_ok} de {len(mios)} marcados como completos.")
+        c1, c2 = st.columns([3, 1.2], vertical_alignment="center")
+        c1.markdown(f'<div class="mc-h"><b>Mis cantones · {n}</b><span>Sesiones ordinarias de {anio}</span></div>'
+                    f'<div class="mc-bar"><i style="width:{100 * nc / n:.1f}%;background:{VERDE}"></i>'
+                    f'<i style="width:{100 * npr / n:.1f}%;background:{AMARILLO}"></i></div>', unsafe_allow_html=True)
         c2.button("Ver en el calendario", icon=":material/calendar_month:", key="mc_cal", width="stretch",
-                  on_click=_ver_mis_cantones_calendario, args=(anio,))
-        st.markdown(f'<div class="mc"><table><tr><th>Cantón</th><th>Estado</th><th>Ordinarias subidas</th>'
-                    f'<th>Última acta</th><th>Revisión</th></tr>{filas}</table></div>', unsafe_allow_html=True)
+                  type="tertiary", on_click=_ver_mis_cantones_calendario, args=(anio,))
+        etiquetas = {g: f"{'✅ ' if g == 'Completos' else ''}{g} · {len(v)}" for g, v in grupos.items()}
+        elegido = st.pills("Estado", list(grupos), format_func=etiquetas.get, key="mc_estado",
+                           label_visibility="collapsed")
+        if elegido:
+            lista = grupos[elegido]
+            if not lista:
+                st.caption("Ninguno.")
+            else:
+                st.markdown('<div class="mc-l">' + "".join(
+                    f'<span><b>{esc(c)}</b>{" · " + esc(d) if d else ""}</span>' for c, d in lista) + "</div>",
+                    unsafe_allow_html=True)
 
 
 def _cargar_y_lista():
-    panel_mis_cantones()
     seccion_cargar()
+    panel_mis_cantones()
     st.divider()
     st.markdown("#### Actas cargadas")
     seccion_actas()
