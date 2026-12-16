@@ -1,0 +1,10 @@
+# Tema con la identidad de Cívica
+[theme]
+base = "light"
+primaryColor = "#0B3954"            # Azul Fresco
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F3F3F3" # Blanco Aire
+textColor = "#0B3954"
+
+[client]
+toolbarMode = "minimal"

@@ -2401,10 +2401,9 @@ def pagina_canton():
         if P.empty:
             st.info("No hay acuerdos de este cantón en el año elegido.")
             return
-        if st.session_state.get("tab_canton") not in (TAB_RES, TAB_ASIS, TAB_ACU, TAB_COMP, TAB_COMPARTIR):
+        if st.session_state.get("tab_canton") not in (TAB_RES, TAB_ASIS, TAB_ACU):
             st.session_state["tab_canton"] = TAB_RES
-        t_res, t_asis, t_acu, t_cmp, t_comp = st.tabs([TAB_RES, TAB_ASIS, TAB_ACU, TAB_COMP, TAB_COMPARTIR],
-                                                      key="tab_canton", on_change="rerun")
+        t_res, t_asis, t_acu = st.tabs([TAB_RES, TAB_ASIS, TAB_ACU], key="tab_canton", on_change="rerun")
         with t_res:
             ultima_sesion(P, elegido)
             c1, c2 = st.columns([1.15, 1], gap="medium")
@@ -2435,9 +2434,8 @@ def pagina_canton():
             seccion_asistencia(elegido, anio, P.acta_id.nunique())
         with t_acu:
             buscador_acuerdos(P, elegido)
-        with t_cmp:
-            comparar_cantones(elegido, anio, lista_c)
-        with t_comp:
+        with t_res:  # Compartir y descargar, al final del Resumen
+            st.markdown("#### Compartir y descargar")
             k1, k2 = st.columns([1.9, 1], gap="medium")
             with k1, st.container(border=True, key="caja_compartir"):
                 bloque_compartir(elegido, P, "canton", anio)
