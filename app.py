@@ -225,21 +225,56 @@ details.acu summary::-webkit-details-marker {{ display: none; }}
 .acu-adel {{ color: #3D5A6E; font-size: 14px; line-height: 1.5; margin-top: 4px; }}
 .acu-adel b {{ color: #2C6A8C; font-weight: 600; font-size: 13px; white-space: nowrap; }}
 details.acu[open] .acu-adel {{ display: none; }}
-.st-key-idx_acu {{ gap: 0; border-right: 1px solid {LINEA}; padding-right: 10px; }}
-.st-key-idx_acu [data-testid="stButton"] button {{ justify-content: flex-start; width: 100%; min-height: 0;
-  padding: 5px 9px; border-radius: 9px; border: 0; background: transparent; color: #33475B; }}
-.st-key-idx_acu [data-testid="stButton"] button > div {{ justify-content: flex-start; width: 100%; }}
-.st-key-idx_acu [data-testid="stButton"] button p {{ font-size: 14px; text-align: left; }}
-.st-key-idx_acu [data-testid="stButton"] button:hover {{ background: {AIRE}; color: {AZUL}; }}
-.st-key-idx_acu [class*="st-key-idxt_"] button p {{ font-weight: 800; color: {AZUL}; font-size: 13px; }}
-.st-key-idx_acu [class*="st-key-idxt_"] {{ margin-top: 8px; }}
-.st-key-idx_acu [class*="_on"] button {{ background: #FBE6DC !important; }}
-.st-key-idx_acu [class*="_on"] button p {{ color: #7A2E10 !important; font-weight: 700; }}
+.st-key-idx_acu [data-testid="stButton"] button p {{ font-size: 13px; text-align: left; }}
+.st-key-idx_acu [class*="st-key-idxall"] button {{ justify-content: flex-start; padding: 6px 12px; border-radius: 10px;
+  background: {AIRE}; color: {AZUL}; border: 0; }}
+.st-key-idx_acu [class*="st-key-idxall"] button p {{ font-weight: 700; }}
+.st-key-idx_acu [class*="st-key-idxall_on"] button {{ background: {AZUL}; }}
+.st-key-idx_acu [class*="st-key-idxall_on"] button p {{ color: #fff; }}
+[class*="st-key-tcard_"] {{ border: 1px solid {LINEA}; border-radius: 12px; overflow: hidden; background: #fff; }}
+[class*="st-key-tch_"] button {{ width: 100%; justify-content: flex-start; border-radius: 0 !important;
+  padding: 8px 12px; min-height: 0; border: 0; }}
+[class*="st-key-tcard_"] > div:first-child, [class*="st-key-tch_"] {{ width: 100% !important; }}
+[class*="st-key-tch_"] button > div {{ justify-content: flex-start; width: 100%; }}
+[class*="st-key-tch_"] button p {{ color: #fff !important; font-weight: 700; font-size: 13.5px !important; }}
+[class*="st-key-tch_"] button:hover {{ filter: brightness(1.08); }}
+[class*="st-key-tch_"][class*="_on"] button p {{ text-decoration: underline; text-underline-offset: 3px; }}
+[class*="st-key-tsubs_"] {{ padding: 8px 9px 9px; gap: 5px !important; flex-wrap: wrap; }}
+[class*="st-key-tsubs_"] > div {{ width: auto !important; flex: 0 0 auto; }}
+[class*="st-key-tsb_"] button {{ min-height: 0; padding: 3px 10px; border-radius: 999px; background: {AIRE};
+  border: 1px solid {AIRE}; }}
+[class*="st-key-tsb_"] button p {{ font-size: 12.5px !important; color: #33475B; }}
+[class*="st-key-tsb_"] button:hover {{ border-color: #A9CCDA; }}
+[class*="st-key-tsb_"][class*="_on"] button p {{ color: #fff !important; font-weight: 700; }}
+.lm-lista {{ margin: 2px 0 6px; }}
+.lm-mes {{ display: flex; align-items: center; gap: 10px; margin: 16px 0 2px; font-size: 13px; font-weight: 800;
+  color: #2C6A8C; }}
+.lm-mes:after {{ content: ""; flex: 1; height: 1px; background: {LINEA}; }}
+.lm-mes em {{ font-style: normal; font-weight: 400; color: {GRIS_TEXTO}; font-size: 12px; order: 2; }}
+.lm-mes:after {{ order: 1; }}
+details.lm {{ border-bottom: 1px solid {LINEA}; }}
+details.lm summary {{ list-style: none; cursor: pointer; display: grid; grid-template-columns: 46px minmax(0,1fr) auto;
+  gap: 12px; align-items: center; padding: 9px 4px; border-radius: 8px; }}
+details.lm summary::-webkit-details-marker {{ display: none; }}
+details.lm summary:hover {{ background: {AIRE}; }}
+.lm-d {{ text-align: center; font-size: 11px; color: {GRIS_TEXTO}; line-height: 1.05; text-transform: lowercase; }}
+.lm-d b {{ display: block; font-size: 19px; color: {AZUL}; font-weight: 800; }}
+.lm-t {{ color: #1F3547; font-size: 15px; line-height: 1.35; }}
+.lm-tema {{ display: flex; align-items: center; gap: 6px; font-size: 12px; color: {GRIS_TEXTO}; margin-top: 2px; }}
+.lm-tema i {{ width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex: none; }}
+.lm-ok {{ font-size: 11.5px; color: #2E6B64; background: #E1F2EF; border-radius: 999px; padding: 2px 9px;
+  white-space: nowrap; font-weight: 700; }}
+details.lm[open] summary {{ background: {AIRE}; }}
+.lm-cuerpo {{ padding: 4px 8px 12px 62px; }}
+.lm-cuerpo p {{ color: #3D5A6E; font-size: 14.5px; line-height: 1.55; margin: 6px 0; }}
+.lm-pie {{ color: {GRIS_TEXTO}; font-size: 12px; }}
+.st-key-idx_movil {{ display: none; }}
+@media (max-width: 640px) {{ .st-key-idx_acu {{ display: none; }} .st-key-idx_movil {{ display: block; }}
+  .lm-cuerpo {{ padding-left: 8px; }} }}
 .acu-head .t1 {{ font-size: 13px; font-weight: 700; }}
 .acu-head .t2 {{ font-size: 22px; font-weight: 800; color: {AZUL}; line-height: 1.2; }}
 .acu-head .t3 {{ font-size: 13px; color: {GRIS_TEXTO}; margin: 2px 0 8px; }}
-.st-key-idx_movil {{ display: none; }}
-@media (max-width: 640px) {{ .st-key-idx_acu {{ display: none; }} .st-key-idx_movil {{ display: block; }} }}
+
 .acu-pie .vot {{ margin-left: 6px; }}
 .dif-tit {{ color: {GRIS_TEXTO}; font-size: 13px; margin: 8px 0 4px; }}
 .dif-tit b {{ color: {AZUL}; }}
@@ -1876,16 +1911,31 @@ def buscador_acuerdos(P, canton: str):
                 break
             opciones.append(("Sin subtema" if sb == SIN_SUB else sb, t, sb, n))
 
-    col_i, col_l = st.columns([1, 2.4], gap="medium")
-    with col_i, st.container(key="idx_acu"):
-        for k, (etq, t, sb, n) in enumerate(opciones):
-            activo = (t == tema and sb == sub)
-            es_tema = t is not None and sb is None
-            clave = (f"idxt_{k}" if es_tema else f"idxs_{k}") + ("_on" if activo else "")
-            texto = f"{etq}  ·  {n}"
-            if es_tema:
-                texto = f"{etq.upper()}  ·  {n}"
-            st.button(texto, key=clave, on_click=elegir, args=(t, sb), type="tertiary")
+    col_i, col_l = st.columns([1.15, 2.1], gap="medium")
+    with col_i, st.container(key="idx_acu", gap="small"):
+        css = ""
+        st.button(f"Todos los acuerdos  ·  {len(B)}", key="idxall" + ("_on" if tema is None else ""),
+                  on_click=elegir, args=(None, None), type="tertiary", width="stretch")
+        for k, t in enumerate(temas):
+            g = B[B.tema == t]
+            col = "#8A99A4" if t == tz.SIN_CLASIFICAR else color_tema(t)
+            activo_t = tema == t and sub is None
+            css += (f".st-key-tch_{k} button, .st-key-tch_{k}_on button {{background:{col} !important;}}"
+                    f".st-key-tcard_{k} [class*='st-key-tsb_'][class*='_on'] button {{background:{col} !important;"
+                    f"border-color:{col} !important}}")
+            with st.container(key=f"tcard_{k}", gap=None):
+                st.button(f"{t}  ·  {len(g)}", key=f"tch_{k}" + ("_on" if activo_t else ""), on_click=elegir,
+                          args=(t, None), type="tertiary", width="stretch")
+                if t != tz.SIN_CLASIFICAR:
+                    vc = g._sub.value_counts()
+                    vc = pd.concat([vc.drop(SIN_SUB, errors="ignore"), vc.reindex([SIN_SUB]).dropna()]).astype(int)
+                    with st.container(horizontal=True, gap="small", key=f"tsubs_{k}"):
+                        for j2, (sb, n) in enumerate(vc.items()):
+                            on = tema == t and sub == sb
+                            st.button(f"{'Sin subtema' if sb == SIN_SUB else sb} {n}",
+                                      key=f"tsb_{k}_{j2}" + ("_on" if on else ""), on_click=elegir, args=(t, sb),
+                                      type="secondary", width="content")
+        st.html(f"<style>{css}</style>")
     with col_l:
         with st.container(key="idx_movil"):
             etiquetas = [("\u2003— " if sb else ("" if t is None else "■ ")) + f"{etq} ({n})"
@@ -1921,7 +1971,8 @@ def buscador_acuerdos(P, canton: str):
         if R.empty:
             st.info("Ningún acuerdo coincide con la búsqueda.", icon=":material/search_off:")
         else:
-            tarjetas_acuerdos(R.sort_values("fecha", ascending=False), clave=f"acu_{canton}", adelanto=True)
+            lista_por_mes(R.sort_values("fecha", ascending=False), clave=f"acu_{canton}", mostrar_tema=tema is None,
+                          mostrar_sub=sub is None)
 
 
 def comparar_cantones(elegido: str, anio: str, lista_c: list):
@@ -2215,6 +2266,47 @@ def tarjetas_acuerdos(P, clave: str, por_pagina: int = 8, mostrar_canton: bool =
                  f'<div class="acu-pie">{esc(r.sesion or "")} · Acuerdo {esc(r.numero or "s. n.")} {votacion}</div>'
                  f'</div></details>')
     st.markdown(f'<div class="acu-lista">{html}</div>', unsafe_allow_html=True)
+    if len(P) > n:
+        if st.button(f"Ver más acuerdos ({len(P) - n} más)", key=f"{clave}_mas", type="tertiary",
+                     icon=":material/expand_more:"):
+            st.session_state[f"{clave}_n"] = n + por_pagina * 2
+            st.rerun()
+
+
+MESES_LARGOS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "setiembre",
+                "octubre", "noviembre", "diciembre"]
+MESES_CORTOS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "set", "oct", "nov", "dic"]
+
+
+def lista_por_mes(P, clave: str, por_pagina: int = 15, mostrar_tema: bool = True, mostrar_sub: bool = True):
+    """Lista compacta: separadores por mes, día grande a la izquierda y título. Al tocar se abre el texto."""
+    n = st.session_state.get(f"{clave}_n", por_pagina)
+    html, mes_ant = "", None
+    V = P.head(n)
+    conteo_mes = P.fecha.fillna("").str[:7].value_counts()
+    for r in V.itertuples():
+        f = str(r.fecha or "")
+        mes = f[:7] if len(f) >= 7 else ""
+        if mes != mes_ant:
+            etq = (f"{MESES_LARGOS[int(mes[5:7]) - 1].capitalize()} {mes[:4]}" if mes else "Sin fecha")
+            html += (f'<div class="lm-mes"><span>{etq}</span><em>{plural(int(conteo_mes.get(mes, 0)), "acuerdo", "acuerdos")}'
+                     f'</em></div>')
+            mes_ant = mes
+        dia = (f'<b>{int(f[8:10])}</b>{MESES_CORTOS[int(f[5:7]) - 1]}' if len(f) >= 10 else "<b>–</b>")
+        etiqueta = ""
+        if mostrar_tema or mostrar_sub:
+            txt = (r.tema if mostrar_tema else "") + (" · " if mostrar_tema and r.subtema and mostrar_sub else "") + \
+                  ((r.subtema or "") if mostrar_sub else "")
+            if txt.strip():
+                etiqueta = (f'<span class="lm-tema"><i style="background:{color_tema(r.tema)}"></i>'
+                            f'{esc(txt)}</span>')
+        firme = '<span class="lm-ok">En firme</span>' if r.firme else ""
+        votacion = f' · {esc(r.votacion)}' if r.votacion else ""
+        html += (f'<details class="lm"><summary><div class="lm-d">{dia}</div><div class="lm-t">{esc(r.titulo)}'
+                 f'{etiqueta}</div>{firme}</summary><div class="lm-cuerpo"><p>{esc(r.texto or "Sin texto.")}</p>'
+                 f'<div class="lm-pie">{esc(r.sesion or "Sesión sin número")} · Acuerdo {esc(r.numero or "s. n.")}'
+                 f'{votacion}</div></div></details>')
+    st.markdown(f'<div class="lm-lista">{html}</div>', unsafe_allow_html=True)
     if len(P) > n:
         if st.button(f"Ver más acuerdos ({len(P) - n} más)", key=f"{clave}_mas", type="tertiary",
                      icon=":material/expand_more:"):
