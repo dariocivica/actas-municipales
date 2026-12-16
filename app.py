@@ -2473,14 +2473,55 @@ def seccion_actas():
     if actas.empty:
         st.info("Todavía no hay actas cargadas.")
         return
-    st.caption(f"{len(actas)} actas cargadas.")
-    for _, a in actas.iterrows():
-        c1, c2 = st.columns([6, 1])
-        por = f" · subida por {a.subido_por}" if a.get("subido_por") else ""
-        estado = ("🟢 Publicada" if a.get("estado", "publicada") == "publicada" else "🟡 Pendiente de aprobación")
-        c1.markdown(f"**{a.archivo}** — {estado}  \n{a.canton} · {a.sesion or 's. n.'} · {a.fecha or 's. f.'} · "
-                    f"{a.n_acuerdos} acuerdos{por}")
-        if c2.button("Borrar", key=f"del_{a.id}", icon=":material/delete:"):
+    n_pub = int((actas.estado.fillna("publicada") == "publicada").sum())
+    n_pen = len(actas) - n_pub
+    st.html(f"""<div class="actas-res">
+      <span class="ar-chip"><b>{len(actas)}</b> actas</span>
+      <span class="ar-chip ar-pub"><i></i><b>{n_pub}</b> publicadas</span>
+      <span class="ar-chip ar-pen"><i></i><b>{n_pen}</b> pendientes</span></div>
+      <style>.actas-res{{display:flex;gap:.5rem;flex-wrap:wrap;margin:.1rem 0 .4rem}}
+      .ar-chip{{font:400 .85rem Figtree,sans-serif;color:#0B3954;background:#F3F3F3;border-radius:999px;
+        padding:.2rem .7rem;display:inline-flex;align-items:center;gap:.35rem}}
+      .ar-chip i{{width:.55rem;height:.55rem;border-radius:50%;display:inline-block}}
+      .ar-pub i{{background:#4A9C93}} .ar-pen i{{background:#F3B14C}}</style>""")
+    c1, c2, c3 = st.columns([2, 1.3, 1.2], vertical_alignment="bottom")
+    q = c1.text_input("Buscar", placeholder="Buscar por cantón, archivo o sesión…", key="actas_q",
+                      label_visibility="collapsed")
+    cant = c2.selectbox("Cantón", ["Todos los cantones"] + sorted(actas.canton.dropna().unique()), key="actas_cant",
+                        label_visibility="collapsed")
+    est = c3.segmented_control("Estado", ["Todas", "Publicadas", "Pendientes"], default="Todas", key="actas_est",
+                               label_visibility="collapsed") or "Todas"
+    v = actas.copy()
+    v["estado"] = v.estado.fillna("publicada")
+    if q:
+        nq = norm(q)
+        v = v[v.apply(lambda r: nq in norm(f"{r.archivo} {r.canton} {r.sesion}"), axis=1)]
+    if cant != "Todos los cantones":
+        v = v[v.canton == cant]
+    if est != "Todas":
+        v = v[v.estado == ("publicada" if est == "Publicadas" else "borrador")]
+    v = v.sort_values("creado", ascending=False).reset_index(drop=True)
+    tabla = pd.DataFrame({
+        "Estado": v.estado.map({"publicada": "🟢 Publicada"}).fillna("🟡 Pendiente"),
+        "Cantón": v.canton, "Sesión": v.sesion.fillna("").replace("", "s. n."),
+        "Fecha": v.fecha.fillna("").replace("", "s. f."), "Acuerdos": v.n_acuerdos,
+        "Subida": pd.to_datetime(v.creado, unit="s", utc=True).dt.tz_convert("America/Costa_Rica").dt.strftime("%d/%m/%Y"),
+        "Por": v.subido_por.fillna(""), "Archivo": v.archivo})
+    sel = st.dataframe(tabla, hide_index=True, width="stretch", height=min(35 * len(tabla) + 38, 318),
+                       on_select="rerun", selection_mode="single-row", key="actas_tabla",
+                       column_config={"Acuerdos": st.column_config.NumberColumn(width="small"),
+                                      "Estado": st.column_config.TextColumn(width="small"),
+                                      "Archivo": st.column_config.TextColumn(width="large")})
+    filas = sel.selection.rows if sel and sel.selection else []
+    if not filas:
+        st.caption(f"Mostrando {len(tabla)} de {len(actas)} actas. Toque una fila para ver opciones.")
+        return
+    a = v.iloc[filas[0]]
+    b1, b2 = st.columns([4, 1.2], vertical_alignment="center")
+    b1.markdown(f"**{a.archivo}** · {a.canton} · {a.n_acuerdos} acuerdos")
+    with b2.popover("Borrar acta", icon=":material/delete:", width="stretch"):
+        st.write(f"¿Borrar **{a.archivo}** y sus {a.n_acuerdos} acuerdos? No se puede deshacer.")
+        if st.button("Sí, borrar", type="primary", key=f"del_{a.id}"):
             almacen.borrar_acta(a.id)
             almacen.registrar(quien(), "Borró acta", f"{a.archivo} · {a.canton}")
             st.rerun()
@@ -3239,14 +3280,24 @@ def panel_asignaciones(asig: dict):
     U = almacen.usuarios_df()
     U = U[U.activo.astype(bool)] if len(U) else U
     nombres = {r.usuario: (r.nombre or r.usuario) for r in U.itertuples()} if len(U) else {}
+    roles = {r.usuario: r.rol for r in U.itertuples()} if len(U) else {}
+    yo = quien()
+    if yo not in nombres and yo not in ("", "local"):  # quien entró con la clave de emergencia también puede revisar
+        nombres[yo], roles[yo] = "Administración", "admin"
+    # También se asignan cantones ya repartidos a personas que hoy no aparecen (para no perderlos)
+    for u in set(asig.values()) - set(nombres):
+        nombres[u], roles[u] = u, ""
     SIN = "Sin asignar"
-    opciones = [SIN] + [f"{n} ({u})" for u, n in nombres.items()]
-    a_texto = {u: f"{n} ({u})" for u, n in nombres.items()}
+    etiqueta_rol = {"admin": " · Administrador", "editor": " · Editor"}
+    a_texto = {u: f"{n} ({u}){etiqueta_rol.get(roles.get(u, ''), '')}"
+               for u, n in sorted(nombres.items(), key=lambda x: (roles.get(x[0]) != "admin", x[1].lower()))}
+    opciones = [SIN] + list(a_texto.values())
     with st.expander("Asignar cantones al equipo", icon=":material/assignment_ind:"):
         if not nombres:
             st.info("Primero cree usuarios en la pestaña **Usuarios**.")
             return
-        st.caption("Escoja quién revisa cada cantón. Cada persona podrá ver «Solo mis cantones» en este calendario.")
+        st.caption("Escoja quién revisa cada cantón: puede ser un Editor o un Administrador. Cada persona podrá ver "
+                   "«Solo mis cantones» en este calendario.")
         g1, g2 = st.columns([1, 1])
         provs = ["Todas"] + list(PROVINCIAS)
         pa = g1.selectbox("Provincia", provs, key="asig_prov")
@@ -3561,7 +3612,6 @@ def _cargar_y_lista():
     seccion_cargar()
     st.divider()
     st.markdown("#### Actas cargadas")
-    st.caption("Es solo la lista de actas procesadas: los documentos no se guardan, únicamente sus acuerdos.")
     seccion_actas()
 
 
