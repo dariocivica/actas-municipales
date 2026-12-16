@@ -41,6 +41,10 @@ ESQUEMA = [
         id TEXT PRIMARY KEY, acta_id TEXT, canton TEXT, fecha TEXT, sesion TEXT, nombre TEXT,
         cargo TEXT, nota TEXT, estado TEXT, sustituye_a TEXT)""",
     "CREATE INDEX IF NOT EXISTS idx_asistencia_acta ON asistencia(acta_id)",
+    # Cola de lectura: solo el TEXTO de actas que esperan a que se renueve la cuota de la IA (nunca el PDF)
+    """CREATE TABLE IF NOT EXISTS cola (
+        id TEXT PRIMARY KEY, archivo TEXT, canton_dado TEXT, texto TEXT, huella TEXT, subido_por TEXT,
+        publicar INTEGER DEFAULT 0, creado REAL, intentos INTEGER DEFAULT 0, error TEXT)""",
 ]
 # Columnas agregadas en versiones posteriores (se crean solas si faltan)
 MIGRACIONES = ["ALTER TABLE acuerdos ADD COLUMN manual INTEGER DEFAULT 0",
@@ -288,6 +292,39 @@ def verificar(usuario: str, clave: str):
     with motor().begin() as con:
         con.execute(text("UPDATE usuarios SET ultimo_ingreso=:t WHERE usuario=:u"), dict(t=time.time(), u=usuario))
     return {"usuario": fila[0], "nombre": fila[1] or fila[0], "rol": fila[2]}
+
+
+def encolar(archivo: str, texto: str, canton_dado: str, huella: str, subido_por: str, publicar: bool) -> None:
+    with motor().begin() as con:
+        con.execute(text("DELETE FROM cola WHERE huella=:h"), dict(h=huella))
+        con.execute(text("""INSERT INTO cola (id, archivo, canton_dado, texto, huella, subido_por, publicar, creado,
+                            intentos, error) VALUES (:i, :a, :c, :t, :h, :s, :p, :cr, 0, '')"""),
+                    dict(i=uuid.uuid4().hex, a=archivo, c=canton_dado, t=texto, h=huella, s=subido_por,
+                         p=int(publicar), cr=time.time()))
+
+
+def cola_df() -> pd.DataFrame:
+    with motor().connect() as con:
+        return pd.read_sql_query(text("SELECT id, archivo, canton_dado, huella, subido_por, publicar, creado, intentos, "
+                                      "error FROM cola ORDER BY creado"), con)
+
+
+def cola_siguientes(limite: int = 50) -> list[dict]:
+    with motor().connect() as con:
+        filas = con.execute(text("SELECT id, archivo, canton_dado, texto, huella, subido_por, publicar, intentos "
+                                 "FROM cola WHERE intentos < 3 ORDER BY creado LIMIT :n"), dict(n=limite)).fetchall()
+    return [dict(zip(["id", "archivo", "canton_dado", "texto", "huella", "subido_por", "publicar", "intentos"], f))
+            for f in filas]
+
+
+def quitar_de_cola(cola_id: str) -> None:
+    with motor().begin() as con:
+        con.execute(text("DELETE FROM cola WHERE id=:i"), dict(i=cola_id))
+
+
+def error_en_cola(cola_id: str, error: str) -> None:
+    with motor().begin() as con:
+        con.execute(text("UPDATE cola SET intentos=intentos+1, error=:e WHERE id=:i"), dict(e=error[:300], i=cola_id))
 
 
 def datos_sesion(usuario: str):

@@ -123,12 +123,45 @@ def fragmentos(texto: str, tam: int, solape: int = 1000) -> list[str]:
     return partes
 
 
+PISTAS_ACUERDO = re.compile(
+    r"acuerd|se\s+aprueba|aprobad[oa]|definitivamente|en\s+firme|votaci|unanimidad|votos?\s+a\s+favor|"
+    r"mocion|moción|dispensa\s+de\s+tr[aá]mite", re.I)
+
+
+def recortar_texto(texto: str, minimo: int = 25000, inicio: int = 9000, ventana: int = 1600) -> str:
+    """Deja solo lo importante para la IA: el inicio (encabezado y asistencia) y los trozos alrededor de cada
+    acuerdo. Así se gastan menos palabras y la IA se distrae menos. Si no encuentra acuerdos, no recorta."""
+    if len(texto) <= minimo:
+        return texto
+    tramos = [(0, inicio)]
+    for m in PISTAS_ACUERDO.finditer(texto):
+        tramos.append((max(0, m.start() - ventana), min(len(texto), m.end() + ventana)))
+    if len(tramos) == 1:
+        return texto
+    tramos.sort()
+    unidos = [list(tramos[0])]
+    for a, b in tramos[1:]:
+        if a <= unidos[-1][1]:
+            unidos[-1][1] = max(unidos[-1][1], b)
+        else:
+            unidos.append([a, b])
+    recorte = "\n[…]\n".join(texto[a:b] for a, b in unidos)
+    return recorte if len(recorte) < len(texto) * 0.9 else texto
+
+
 def procesar_acta(nombre: str, datos: bytes, terminos: list, canton_dado: str = "", avance=None) -> dict:
     """Devuelve {'canton','sesion','fecha','acuerdos':[...]} ya validado con el tesauro."""
     avance = avance or (lambda msg, p: None)
     texto = extraer_texto(nombre, datos, avance)
+    return procesar_texto(nombre, texto, terminos, canton_dado, avance)
+
+
+def procesar_texto(nombre: str, texto: str, terminos: list, canton_dado: str = "", avance=None) -> dict:
+    """Lo mismo que procesar_acta, pero a partir del texto ya extraído (se usa también para la cola)."""
+    avance = avance or (lambda msg, p: None)
     if len(re.sub(r"\s", "", texto)) < 200:
         raise ValueError("No se encontró texto en el archivo (¿escaneo sin OCR instalado?).")
+    texto = recortar_texto(texto)
 
     canton = normalizar_canton(canton_dado) if canton_dado else ""
     meta = {"canton": canton, "sesion": "", "fecha": ""}

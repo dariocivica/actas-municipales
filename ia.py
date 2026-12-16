@@ -49,6 +49,10 @@ class ErrorIA(RuntimeError):
     pass
 
 
+class CuotaAgotada(ErrorIA):
+    """Se acabó la cuota gratuita del día en todos los modelos: el acta puede esperar en la cola."""
+
+
 _modelo_fijo = os.getenv("GEMINI_MODEL", "")
 _modelos: list[str] = []
 # Uso del día (se reinicia solo). Cada modelo de Gemini tiene su propia cuota diaria gratuita:
@@ -94,6 +98,11 @@ def modelos_gemini() -> list[str]:
     return _modelos
 
 
+def cuota_agotada_hoy() -> bool:
+    _al_dia()
+    return bool(_modelos) and len(USO["agotados"]) >= len(_modelos)
+
+
 def modelo_gemini() -> str:
     _al_dia()
     for m in modelos_gemini():
@@ -132,7 +141,7 @@ def _post_gemini(cuerpo: dict) -> dict:
         else:
             continue
     if len(USO["agotados"]) >= len(modelos_gemini()):
-        raise ErrorIA("Se acabó por hoy la cuota gratuita de Gemini en todos los modelos. Se renueva entre la 1 y "
+        raise CuotaAgotada("Se acabó por hoy la cuota gratuita de Gemini en todos los modelos. Se renueva entre la 1 y "
                       "las 2 de la madrugada (hora de Costa Rica).")
     raise ErrorIA("Gemini está muy ocupado o se alcanzó el límite por minuto. Espere unos minutos e intente de nuevo.")
 

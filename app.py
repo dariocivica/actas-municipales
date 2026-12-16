@@ -38,6 +38,7 @@ import informe
 import tarjeta
 import compartir
 import control
+import cola
 import tesauro as tz
 from cantones import CANTONES, PROVINCIAS, norm, provincia_de
 
@@ -599,6 +600,10 @@ try:
     terminos = tz.parsear(texto_tesauro())
     HAY_USUARIOS = not almacen.usuarios_df().empty
     restaurar_sesion()
+    try:  # si hay actas esperando en la cola y ya se renovó la cuota, se leen en segundo plano
+        cola.iniciar(terminos)
+    except Exception:
+        pass
 except Exception as e:
     st.markdown(f'<div class="hero"><h1>Acuerdos municipales</h1><p>No se pudo conectar con la base de datos.</p>{ARCOS}</div>',
                 unsafe_allow_html=True)
@@ -2336,6 +2341,7 @@ def seccion_cargar():
                    + (f" · modelo en uso: {ia.USO['modelo']}" if ia.USO["modelo"] else "")
                    + (f" · {agot} modelo(s) ya sin cuota hoy; se pasa al siguiente automáticamente" if agot else "")
                    + ". Cada acta usa normalmente una sola consulta.")
+    panel_cola()
     if not terminos:
         st.warning("Primero guarde su tesauro en la pestaña **Tesauro**.")
     canton_dado = st.selectbox("Cantón de estas actas", ["(detectar automáticamente)"] + CANTONES)
@@ -2351,6 +2357,7 @@ def seccion_cargar():
                                      "Los acuerdos no se duplican. Revise el resultado en la pestaña «Corregir asistencia».")
     if st.button("Procesar actas", type="primary", disabled=not archivos or not terminos, icon=":material/auto_awesome:"):
         import hashlib
+        encoladas = 0
         for f in archivos:
             datos_f = f.getvalue()
             huella = hashlib.sha256(datos_f).hexdigest()
@@ -2380,9 +2387,20 @@ def seccion_cargar():
             def avance(msg, p, _caja=caja, _barra=barra, _n=f.name):
                 _caja.update(label=f"{_n} — {msg}")
                 _barra.progress(min(max(p, 0.0), 1.0))
+            canton_f = "" if canton_dado.startswith("(") else canton_dado
             try:
-                res = extractor.procesar_acta(f.name, datos_f, terminos,
-                                              "" if canton_dado.startswith("(") else canton_dado, avance)
+                texto_f = extractor.extraer_texto(f.name, datos_f, avance)
+            except ia.CuotaAgotada:
+                caja.update(label=f"⏳ {f.name}: es un escaneo y la IA ya no tiene cuota hoy para leerlo. "
+                                  "Vuelva a subirlo mañana.", state="error")
+                continue
+            except Exception as e:
+                caja.update(label=f"❌ {f.name}: {e}", state="error")
+                continue
+            try:
+                if ia.cuota_agotada_hoy():
+                    raise ia.CuotaAgotada("sin cuota")
+                res = extractor.procesar_texto(f.name, texto_f, terminos, canton_f, avance)
                 estado = "publicada" if publicar_ya else "borrador"
                 almacen.guardar_acta(f.name, res, quien(), huella, estado)
                 almacen.registrar(quien(), "Cargó acta", f"{f.name} · {res['canton']} · {len(res['acuerdos'])} acuerdos"
@@ -2396,11 +2414,58 @@ def seccion_cargar():
                                   f"{('· ' + res['fecha']) if res['fecha'] else ''}"
                                   f"{'' if publicar_ya else ' · pendiente de aprobación'}{aviso}",
                             state="complete")
+            except ia.CuotaAgotada:  # se guarda solo el texto y se lee solo cuando vuelva la cuota
+                if len(re.sub(r"\s", "", texto_f)) < 200:
+                    caja.update(label=f"❌ {f.name}: no se encontró texto en el archivo.", state="error")
+                    continue
+                almacen.encolar(f.name, texto_f, canton_f, huella, quien(), publicar_ya)
+                almacen.registrar(quien(), "Dejó un acta en la cola de lectura", f.name)
+                encoladas += 1
+                caja.update(label=f"⏳ {f.name}: se acabó la cuota de la IA de hoy. Quedó en la **cola de lectura** "
+                                  "y se leerá sola cuando se renueve.", state="complete")
             except Exception as e:  # mostramos el error y seguimos con la siguiente acta
                 caja.update(label=f"❌ {f.name}: {e}", state="error")
+        if encoladas:
+            st.info(f"{encoladas} acta(s) quedaron en la cola de lectura. Se leerán automáticamente cuando se renueve "
+                    "la cuota gratuita (normalmente en la madrugada). No tiene que volver a subirlas.",
+                    icon=":material/schedule:")
         st.session_state.subida_n = st.session_state.get("subida_n", 0) + 1
         st.success("Proceso terminado." + ("" if publicar_ya else " Las actas quedaron en **Revisión**.") +
                    " Los archivos originales se descartaron: solo se guardaron los acuerdos.")
+
+
+def panel_cola():
+    """Aviso de las actas que esperan en la cola de lectura, con el botón para procesarlas."""
+    try:
+        enc = almacen.cola_df()
+    except Exception:
+        return
+    if cola.trabajando():
+        st.info(f"Leyendo actas de la cola en segundo plano"
+                f"{': ' + cola.ESTADO['trabajando_en'] if cola.ESTADO['trabajando_en'] else ''}. "
+                "Puede seguir usando la plataforma; las actas aparecerán en **Revisión**.", icon=":material/sync:")
+    if enc.empty:
+        return
+    with st.expander(f":material/schedule: {len(enc)} acta(s) en la cola de lectura", expanded=False):
+        st.caption("Son actas que llegaron cuando ya no quedaba cuota gratuita de la IA. Se guardó solo su texto "
+                   "(no el archivo). Se leen solas cuando se renueva la cuota; también puede intentarlo ahora.")
+        vista = enc.assign(subida=pd.to_datetime(enc.creado, unit="s", utc=True).dt.tz_convert("America/Costa_Rica")
+                            .dt.strftime("%Y-%m-%d %H:%M"))
+        st.dataframe(vista[["archivo", "canton_dado", "subido_por", "subida", "intentos", "error"]].rename(columns={
+            "archivo": "Acta", "canton_dado": "Cantón indicado", "subido_por": "Subida por", "subida": "Fecha",
+            "intentos": "Intentos", "error": "Último error"}), hide_index=True, width="stretch")
+        c1, c2 = st.columns(2)
+        if c1.button("Procesar cola ahora", icon=":material/play_arrow:", disabled=cola.trabajando(),
+                     key="cola_ahora"):
+            if cola.iniciar(terminos, forzar=True):
+                st.toast("Empezó la lectura de la cola en segundo plano.")
+            st.rerun()
+        if puede("usuarios"):
+            quitar = c2.selectbox("Quitar de la cola", ["—"] + list(enc.archivo), key="cola_quitar")
+            if quitar != "—" and c2.button("Quitar", key="cola_quitar_b", icon=":material/delete:"):
+                almacen.quitar_de_cola(enc[enc.archivo == quitar].id.iloc[0])
+                almacen.registrar(quien(), "Quitó un acta de la cola", quitar)
+                st.rerun()
 
 
 def seccion_actas():

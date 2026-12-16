@@ -1,0 +1,27 @@
+# Despertador: visita la plataforma 4 veces al día para que Streamlit no la ponga a dormir,
+# para que Supabase vea actividad y no pause el proyecto, y para que se lea la cola de actas
+# justo después de que se renueva la cuota gratuita de la IA (2:17 a. m. hora de Costa Rica).
+name: Despertador de la plataforma
+
+on:
+  schedule:
+    - cron: "17 2,8,14,20 * * *"   # 8:17 p. m., 2:17 a. m., 8:17 a. m. y 2:17 p. m. en Costa Rica
+  workflow_dispatch:         # permite ejecutarlo a mano desde la pestaña Actions
+
+jobs:
+  despertar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar navegador
+        run: |
+          pip install playwright==1.49.1
+          python -m playwright install --with-deps chromium
+      - name: Visitar la plataforma
+        env:
+          APP_URL: https://acuerdosmunicipalescostarica.streamlit.app/
+        run: python scripts/despertar.py
