@@ -12,7 +12,7 @@ import extractor
 import ia
 
 _candado = threading.Lock()
-ESTADO = {"hilo": None, "hilo_rec": None, "ultima_revision": 0.0, "pausa_hasta": 0.0, "procesadas": 0,
+ESTADO = {"lotes": {}, "hilo": None, "hilo_rec": None, "ultima_revision": 0.0, "pausa_hasta": 0.0, "procesadas": 0,
           "ultimo_error": "", "trabajando_en": "", "preparando": []}
 RESULTADOS = []  # [{momento, archivo, quien, tipo, mensaje}] lo más reciente al final (máximo 200)
 
@@ -28,39 +28,67 @@ def trabajando() -> bool:
     return any(h is not None and h.is_alive() for h in (ESTADO["hilo"], ESTADO["hilo_rec"]))
 
 
+def _leer_con_espera(item: dict, terminos: list) -> dict:
+    """Lee un acta con la IA. Si se alcanzó el límite por minuto, espera y reintenta (hasta ~8 minutos)."""
+    for _ in range(8):
+        try:
+            return extractor.procesar_texto(item["archivo"], item["texto"], terminos, item["canton_dado"] or "")
+        except ia.LimiteMinuto:
+            ESTADO["trabajando_en"] = f"{item['archivo']} (esperando el límite por minuto de la IA)"
+            time.sleep(60)
+            ESTADO["trabajando_en"] = item["archivo"]
+    raise ia.LimiteMinuto("La IA siguió ocupada varios minutos.")
+
+
 def _procesar(terminos: list) -> None:
     with _candado:
-        for item in almacen.cola_siguientes():
-            if almacen.acta_por_huella(item["huella"]):  # ya se cargó por otro lado
-                almacen.quitar_de_cola(item["id"])
-                continue
-            ESTADO["trabajando_en"] = item["archivo"]
-            try:
-                res = extractor.procesar_texto(item["archivo"], item["texto"], terminos, item["canton_dado"] or "")
-            except ia.CuotaAgotada:
-                ESTADO["pausa_hasta"] = time.time() + PAUSA_SIN_CUOTA
-                _resultado(item["archivo"], item["subido_por"] or "", "cola",
-                           "Se acabó la cuota gratuita de la IA de hoy. Quedó en la cola de lectura y se leerá sola "
-                           "cuando se renueve.")
+        for _pasada in range(3):  # las que fallan se reintentan en la siguiente pasada (máximo 3 intentos)
+            items = almacen.cola_siguientes()
+            if not items:
                 break
-            except Exception as e:  # el acta queda en la cola con el error; después de 3 intentos se deja
-                almacen.error_en_cola(item["id"], str(e))
-                ESTADO["ultimo_error"] = f"{item['archivo']}: {e}"
-                _resultado(item["archivo"], item["subido_por"] or "", "error",
-                           f"{e} (se reintentará{' una vez más' if item['intentos'] >= 1 else ''})"
-                           if item["intentos"] < 2 else f"{e} (se dejó de intentar)")
-                continue
-            estado = "publicada" if item["publicar"] else "borrador"
-            almacen.guardar_acta(item["archivo"], res, item["subido_por"] or "", item["huella"], estado)
-            almacen.quitar_de_cola(item["id"])
-            almacen.registrar(item["subido_por"] or "cola", "Cargó acta",
-                              f"{item['archivo']} · {res['canton']} · {len(res['acuerdos'])} acuerdos · "
-                              f"{'publicada' if item['publicar'] else 'pendiente de revisión'}")
-            _resultado(item["archivo"], item["subido_por"] or "", "ok",
-                       f"{len(res['acuerdos'])} acuerdos · {len(res.get('asistencia', []))} en la asistencia · "
-                       f"{res['canton']}{(' · ' + res['fecha']) if res.get('fecha') else ''}"
-                       f"{'' if item['publicar'] else ' · quedó en Revisión'}")
-            ESTADO["procesadas"] += 1
+            avanzo = False
+            for item in items:
+                if almacen.acta_por_huella(item["huella"]):  # ya se cargó por otro lado
+                    almacen.quitar_de_cola(item["id"])
+                    continue
+                ESTADO["trabajando_en"] = item["archivo"]
+                try:
+                    res = _leer_con_espera(item, terminos)
+                except ia.CuotaAgotada:
+                    ESTADO["pausa_hasta"] = time.time() + PAUSA_SIN_CUOTA
+                    for resto in almacen.cola_siguientes():
+                        _resultado(resto["archivo"], resto["subido_por"] or "", "cola",
+                                   "Se acabó la cuota gratuita de la IA de hoy. Quedó en la cola de lectura y se "
+                                   "leerá sola cuando se renueve.")
+                    ESTADO["trabajando_en"] = ""
+                    return
+                except Exception as e:  # queda en la cola con el error; después de 3 intentos se deja
+                    almacen.error_en_cola(item["id"], str(e))
+                    ESTADO["ultimo_error"] = f"{item['archivo']}: {e}"
+                    final = item["intentos"] >= 2
+                    _resultado(item["archivo"], item["subido_por"] or "", "error" if final else "reintento",
+                               f"{e} (se dejó de intentar: revíselo en la cola de lectura)" if final else
+                               f"{e} (se volverá a intentar)")
+                    continue
+                estado = "publicada" if item["publicar"] else "borrador"
+                almacen.guardar_acta(item["archivo"], res, item["subido_por"] or "", item["huella"], estado)
+                almacen.quitar_de_cola(item["id"])
+                almacen.registrar(item["subido_por"] or "cola", "Cargó acta",
+                                  f"{item['archivo']} · {res['canton']} · {len(res['acuerdos'])} acuerdos · "
+                                  f"{'publicada' if item['publicar'] else 'pendiente de revisión'}")
+                _resultado(item["archivo"], item["subido_por"] or "", "ok",
+                           f"{len(res['acuerdos'])} acuerdos · {len(res.get('asistencia', []))} en la asistencia · "
+                           f"{res['canton']}{(' · ' + res['fecha']) if res.get('fecha') else ''}"
+                           f"{'' if item['publicar'] else ' · quedó en Revisión'}")
+                ESTADO["procesadas"] += 1
+                avanzo = True
+                time.sleep(3)  # una pequeña pausa entre actas ayuda a no chocar con el límite por minuto
+            if not avanzo:
+                break
+        for resto in almacen.cola_siguientes():  # lo que no se pudo leer queda esperando, con aviso claro
+            _resultado(resto["archivo"], resto["subido_por"] or "", "cola",
+                       "No se pudo leer todavía (la IA estaba ocupada o hubo un error). Quedó en la cola de lectura "
+                       "y se reintentará automáticamente.")
         ESTADO["trabajando_en"] = ""
 
 
@@ -144,14 +172,43 @@ def _recibir(archivos: list, canton_dado: str, quien: str, publicar: bool, solo_
                                                          "cola de lectura y se leerá sola cuando se renueve.")
 
 
+def avance_lote(quien: str):
+    """{total, leidas, avisos, errores, en_cola, faltan, detalle:[último resultado por archivo]} de la última tanda."""
+    lote = ESTADO["lotes"].get(quien)
+    if not lote:
+        return None
+    ultimo = {}
+    for r in RESULTADOS:
+        if r["quien"] == quien and r["momento"] >= lote["inicio"] - 1 and r["archivo"] in lote["nombres"]:
+            ultimo[r["archivo"]] = r
+    tipos = [r["tipo"] for r in ultimo.values()]
+    leidas, avisos = tipos.count("ok"), tipos.count("aviso")
+    errores, en_cola = tipos.count("error"), tipos.count("cola")
+    hechas = leidas + avisos + errores + en_cola
+    return {"total": lote["total"], "leidas": leidas, "avisos": avisos, "errores": errores, "en_cola": en_cola,
+            "faltan": max(lote["total"] - hechas, 0), "inicio": lote["inicio"], "activo": lote.get("activo"),
+            "detalle": sorted(ultimo.values(), key=lambda r: -r["momento"])}
+
+
 def recibir(archivos: list, canton_dado: str, quien: str, publicar: bool, solo_asis: bool, terminos: list) -> None:
     """Recibe los archivos [(nombre, bytes)] y los procesa en segundo plano. Vuelve de inmediato."""
     previo = ESTADO["hilo_rec"]
+    lote = ESTADO["lotes"].get(quien)
+    if lote and lote.get("activo"):  # se suman a la tanda que ya está en curso
+        lote["total"] += len(archivos)
+        lote["nombres"] += [n for n, _ in archivos]
+    else:
+        ESTADO["lotes"][quien] = {"total": len(archivos), "inicio": time.time(), "nombres": [n for n, _ in archivos],
+                                  "activo": True}
 
     def trabajo():
         if previo is not None and previo.is_alive():  # si ya hay una carga en curso, espera su turno
             previo.join()
-        _recibir(archivos, canton_dado, quien, publicar, solo_asis, terminos)
+        try:
+            _recibir(archivos, canton_dado, quien, publicar, solo_asis, terminos)
+        finally:
+            if ESTADO["hilo_rec"] is threading.current_thread() and quien in ESTADO["lotes"]:
+                ESTADO["lotes"][quien]["activo"] = False
     hilo = threading.Thread(target=trabajo, daemon=True, name="carga-actas")
     ESTADO["hilo_rec"] = hilo
     hilo.start()

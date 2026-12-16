@@ -49,6 +49,10 @@ class ErrorIA(RuntimeError):
     pass
 
 
+class LimiteMinuto(ErrorIA):
+    """La IA está ocupada o se alcanzó el límite por minuto: conviene esperar un poco y reintentar."""
+
+
 class CuotaAgotada(ErrorIA):
     """Se acabó la cuota gratuita del día en todos los modelos: el acta puede esperar en la cola."""
 
@@ -143,7 +147,7 @@ def _post_gemini(cuerpo: dict) -> dict:
     if len(USO["agotados"]) >= len(modelos_gemini()):
         raise CuotaAgotada("Se acabó por hoy la cuota gratuita de Gemini en todos los modelos. Se renueva entre la 1 y "
                       "las 2 de la madrugada (hora de Costa Rica).")
-    raise ErrorIA("Gemini está muy ocupado o se alcanzó el límite por minuto. Espere unos minutos e intente de nuevo.")
+    raise LimiteMinuto("Gemini está muy ocupado o se alcanzó el límite por minuto. Espere unos minutos e intente de nuevo.")
 
 
 def descripcion() -> str:

@@ -2965,32 +2965,48 @@ def avance_carga():
     def dibujar():
         yo = quien()
         trabajando_ahora = cola.trabajando()
-        res = [r for r in cola.RESULTADOS if r["quien"] == yo and r["momento"] >= desde]
         if activo and not trabajando_ahora:  # terminó: una recarga completa detiene la actualización automática
             st.rerun(scope="app")
-        if not trabajando_ahora and not res:
+        lote = cola.avance_lote(yo)
+        if not lote or lote["inicio"] < desde - 10:
+            return
+        if not trabajando_ahora and lote["faltan"] == 0 and lote["total"] == 0:
             return
         with st.container(border=True, key="avance_carga"):
+            hechas = lote["total"] - lote["faltan"]
+            partes = [f"✅ **{lote['leidas']}** leídas"]
+            if lote["avisos"]:
+                partes.append(f"⚠️ **{lote['avisos']}** repetidas o sin asistencia")
+            if lote["en_cola"]:
+                partes.append(f"⏳ **{lote['en_cola']}** quedaron en la cola de lectura")
+            if lote["errores"]:
+                partes.append(f"❌ **{lote['errores']}** con error")
+            if lote["faltan"]:
+                partes.append(f"**{lote['faltan']}** por leer")
+            titulo = (f"Subió **{lote['total']}** {'acta' if lote['total'] == 1 else 'actas'}" if trabajando_ahora
+                      or lote["faltan"] else f"Terminó el proceso de sus **{lote['total']}** actas")
+            st.markdown(f"{':material/sync:' if trabajando_ahora else ':material/task_alt:'} {titulo}")
+            st.progress(hechas / lote["total"] if lote["total"] else 1.0, text=" · ".join(partes))
             if trabajando_ahora:
                 prep = cola.ESTADO["preparando"]
-                ahora_txt = (f"Sacando el texto de **{prep[0]}**" if prep else
-                             f"La IA está leyendo **{cola.ESTADO['trabajando_en']}**" if cola.ESTADO["trabajando_en"]
-                             else "Preparando")
-                try:
-                    en_cola = len(almacen.cola_df())
-                except Exception:
-                    en_cola = 0
-                st.markdown(f":material/sync: **Procesando en el servidor.** {ahora_txt}"
-                            + (f" · {en_cola} en espera" if en_cola else "") + ".")
-                st.caption("Puede cerrar esta página, cambiar de pestaña o apagar la pantalla: el trabajo sigue. "
-                           "Al volver, aquí verá el resultado.")
-            else:
-                st.markdown(":material/task_alt: **Listo.** Resultado de sus últimas actas:")
-            iconos = {"ok": "✅", "error": "❌", "aviso": "⚠️", "cola": "⏳"}
-            for r in reversed(res[-30:]):
-                st.markdown(f"{iconos.get(r['tipo'], '•')} **{esc(r['archivo'])}** · {esc(r['mensaje'])}")
-            if not trabajando_ahora and res:
-                if st.button("Ocultar resultados", key="ocultar_res", type="tertiary"):
+                ahora_txt = (f"Sacando el texto de {prep[0]}" if prep else
+                             f"Leyendo {cola.ESTADO['trabajando_en']}" if cola.ESTADO["trabajando_en"] else "Preparando")
+                st.caption(f"{ahora_txt}. Puede cerrar esta página, cambiar de pestaña o apagar la pantalla: el "
+                           "trabajo sigue en el servidor.")
+            elif lote["faltan"]:
+                st.caption("El proceso se detuvo antes de terminar (por ejemplo, porque la aplicación se reinició). "
+                           "Las actas que no aparecen abajo hay que volver a subirlas.")
+            iconos = {"ok": "✅", "error": "❌", "aviso": "⚠️", "cola": "⏳", "reintento": "🔁"}
+            if lote["detalle"]:
+                with st.expander("Ver el resultado de cada acta", expanded=not trabajando_ahora):
+                    for r in lote["detalle"]:
+                        st.markdown(f"{iconos.get(r['tipo'], '•')} **{esc(r['archivo'])}** · {esc(r['mensaje'])}")
+                    pendientes = [n for n in dict.fromkeys(cola.ESTADO["lotes"].get(yo, {}).get("nombres", []))
+                                  if n not in {r["archivo"] for r in lote["detalle"]}]
+                    for n in pendientes:
+                        st.markdown(f"◻️ **{esc(n)}** · por leer")
+            if not trabajando_ahora:
+                if st.button("Ocultar", key="ocultar_res", type="tertiary"):
                     st.session_state["carga_desde"] = _time_mod.time()
                     st.rerun()
     st.fragment(dibujar, run_every=4 if activo else None)()
