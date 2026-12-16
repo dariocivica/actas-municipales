@@ -1644,6 +1644,49 @@ def nota_sin_clasificar(D):
                    "o el orden del día.")
 
 
+def tarjetas_subtemas(D, por_tarjeta: int = 5):
+    """Una tarjeta por tema con barras de sus subtemas (propuesta B)."""
+    V = D[~D.tema.isin([tz.SIN_CLASIFICAR, tz.TRAMITE])]
+    if V.empty:
+        st.caption("Todavía no hay acuerdos clasificados en este período.")
+        return
+    tarjetas = []
+    for tema, g in sorted(V.groupby("tema"), key=lambda x: -len(x[1])):
+        color = color_tema(tema)
+        subs = g.subtema.fillna("").replace("", "Sin subtema").value_counts()
+        mayor = subs.max()
+
+        def fila(nombre, n):
+            gris = nombre == "Sin subtema"
+            return (f'<div class="sub-f"><div class="sub-n"><span{" class=gris" if gris else ""}>{esc(nombre)}</span>'
+                    f'<b>{n}</b></div><div class="sub-b"><i style="width:{max(4, round(100 * n / mayor))}%;'
+                    f'background:{"#B8C4CC" if gris else color}"></i></div></div>')
+        visibles = "".join(fila(k, v) for k, v in subs.head(por_tarjeta).items())
+        resto = subs.iloc[por_tarjeta:]
+        extra = ""
+        if len(resto):
+            extra = (f'<details class="sub-mas"><summary>Ver {plural(len(resto), "subtema más", "subtemas más")}'
+                     f'</summary>{"".join(fila(k, v) for k, v in resto.items())}</details>')
+        tarjetas.append(f'<div class="sub-t" style="--c:{color}"><div class="sub-h"><span>{esc(tema)}</span>'
+                        f'<em>{plural(len(g), "acuerdo", "acuerdos")}</em></div>{visibles}{extra}</div>')
+    st.html(f"""<div class="sub-g">{''.join(tarjetas)}</div><style>
+    .sub-g{{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;font-family:Figtree,sans-serif}}
+    .sub-t{{border:1px solid #E3E8EB;border-top:5px solid var(--c);border-radius:14px;padding:12px 14px 10px;
+      background:#fff}}
+    .sub-h{{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:6px}}
+    .sub-h span{{font-weight:800;font-size:16px;color:{AZUL};line-height:1.2}}
+    .sub-h em{{font-style:normal;font-size:12px;color:#6B7C88;white-space:nowrap}}
+    .sub-f{{margin:7px 0}}
+    .sub-n{{display:flex;justify-content:space-between;gap:8px;font-size:13.5px;color:#33475B;margin-bottom:3px}}
+    .sub-n b{{font-weight:700;color:{AZUL}}} .sub-n .gris{{color:#8A99A4;font-style:italic}}
+    .sub-b{{height:8px;background:{AIRE};border-radius:6px;overflow:hidden}}
+    .sub-b i{{display:block;height:100%;border-radius:6px}}
+    .sub-mas summary{{cursor:pointer;font-size:12.5px;color:#2C6A8C;margin-top:4px;list-style:none}}
+    .sub-mas summary::-webkit-details-marker{{display:none}}
+    .sub-mas[open] summary{{display:none}}
+    </style>""")
+
+
 def lista_temas(D):
     t = D.groupby("tema").size().sort_values(ascending=False).reset_index(name="acuerdos")
     t["porcentaje"] = (t.acuerdos / t.acuerdos.sum() * 100).round()
@@ -1944,6 +1987,11 @@ def pagina_canton():
                              "Por ejemplo, «+27 puntos» quiere decir que ese tema ocupa 27 puntos porcentuales más "
                              "de sus acuerdos que en el resto del país.")
                 comparacion_pais(P, resto)
+            with st.container(border=True):
+                titulo_ayuda("Subtemas",
+                             "Dentro de cada tema, en qué asuntos concretos decidió el concejo. La barra más larga es "
+                             "el subtema con más acuerdos de ese tema.")
+                tarjetas_subtemas(P)
             with st.container(border=True):
                 titulo_ayuda("Acuerdos por mes",
                              "Cuántos acuerdos tomó el concejo de este cantón cada mes. Con «Ver un tema» puede ver solo "
