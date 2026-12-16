@@ -213,6 +213,28 @@ def espacio_usado():
         return None
 
 
+def espacio_por_tabla() -> dict:
+    """Bytes que ocupa cada tabla de la plataforma (con sus índices). Vacío si no se puede saber."""
+    try:
+        if es_nube():
+            with motor().connect() as con:
+                filas = con.execute(text("SELECT relname, pg_total_relation_size(relid) FROM pg_catalog.pg_statio_user_tables "
+                                         "WHERE schemaname = 'public'")).fetchall()
+            return {r[0]: int(r[1]) for r in filas}
+        with motor().connect() as con:
+            filas = con.execute(text("SELECT name, SUM(pgsize) FROM dbstat GROUP BY name")).fetchall()
+        return {r[0]: int(r[1]) for r in filas if not str(r[0]).startswith("sqlite_")}
+    except Exception:
+        return {}
+
+
+def borrar_eventos_antiguos(dias: int = 365) -> int:
+    """Borra visitas registradas hace más de «dias» días. Devuelve cuántas borró."""
+    with motor().begin() as con:
+        r = con.execute(text("DELETE FROM eventos WHERE momento < :t"), dict(t=time.time() - dias * 86400))
+        return r.rowcount or 0
+
+
 def cambiar_tema(acuerdo_id: str, tema: str, subtema: str) -> None:
     """Corrección hecha a mano por una persona: queda marcada como manual."""
     with motor().begin() as con:

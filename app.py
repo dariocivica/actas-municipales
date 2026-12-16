@@ -3378,8 +3378,34 @@ def seccion_calidad():
         if espacio:
             mb = espacio / 1024 / 1024
             st.progress(min(mb / 500, 1.0), text=f"{mb:.1f} MB de 500 MB del plan gratuito de Supabase")
+        tablas = almacen.espacio_por_tabla()
+        nombres_t = {"acuerdos": "Acuerdos", "asistencia": "Asistencia", "actas": "Lista de actas",
+                     "eventos": "Visitas registradas", "bitacora": "Bitácora", "cola": "Cola de lectura",
+                     "config": "Configuración y tesauro", "usuarios": "Usuarios"}
+        if tablas and espacio:
+            propios = sum(tablas.values())
+            filas_t = sorted(((nombres_t.get(k, k), v) for k, v in tablas.items()), key=lambda x: -x[1])
+            st.markdown(
+                f"De ese total, **{propios / 1024 / 1024:.1f} MB** son datos de la plataforma. El resto "
+                f"(**{max(espacio - propios, 0) / 1024 / 1024:.1f} MB**) es la base fija que trae toda base de datos "
+                "(programas, estructuras y extensiones de Postgres): no crece al cargar actas.")
+            st.dataframe(pd.DataFrame([(n, round(v / 1024, 1)) for n, v in filas_t], columns=["Qué", "KB"]),
+                         hide_index=True, width="stretch", height=min(36 * len(filas_t) + 40, 330))
+        n_acu = len(df_todos)
+        if n_acu and tablas.get("acuerdos"):
+            kb_por_acuerdo = tablas["acuerdos"] / 1024 / n_acu
+            libres = max(500 - (espacio or 0) / 1024 / 1024, 0)
+            st.caption(f"Cada acuerdo ocupa en promedio {kb_por_acuerdo:.1f} KB. Con el espacio libre caben unos "
+                       f"{int(libres * 1024 / max(kb_por_acuerdo, 0.1)):,} acuerdos más.".replace(",", "."))
         st.caption("Los PDF no se guardan: solo el texto de los acuerdos y una huella digital de cada archivo para "
-                   "detectar repetidos. Como referencia, mil acuerdos ocupan alrededor de 1 o 2 MB.")
+                   "detectar repetidos.")
+        if puede("usuarios") and tablas.get("eventos", 0) > 2 * 1024 * 1024:
+            if st.button("Borrar visitas de hace más de un año", icon=":material/cleaning_services:",
+                         key="borrar_eventos"):
+                n_b = almacen.borrar_eventos_antiguos(365)
+                almacen.registrar(quien(), "Borró visitas antiguas", f"{n_b} registros")
+                st.toast(f"Se borraron {n_b} registros de visitas antiguas.")
+                st.rerun()
 
     c1, c2 = st.columns(2, gap="large")
     with c1:
