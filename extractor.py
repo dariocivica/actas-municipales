@@ -20,7 +20,7 @@ Clasifica cada acuerdo con UN tema y UN subtema de este tesauro, copiando los no
 Si ninguno aplica, usa tema "Sin clasificar" y subtema "".
 TESAURO:
 {tesauro}
-
+{ejemplos}
 {pista_canton}
 {extra_asistencia}
 Responde SOLO con JSON con esta forma:
@@ -156,7 +156,19 @@ def procesar_acta(nombre: str, datos: bytes, terminos: list, canton_dado: str = 
     return procesar_texto(nombre, texto, terminos, canton_dado, avance)
 
 
-def procesar_texto(nombre: str, texto: str, terminos: list, canton_dado: str = "", avance=None) -> dict:
+def bloque_ejemplos(ejemplos, terminos) -> str:
+    """Correcciones del equipo como ejemplos para la IA (solo las que usan temas del tesauro actual)."""
+    validos = {(t.tema, t.subtema) for t in terminos} | {(t.tema, "") for t in terminos}
+    lineas = [f'- "{tit}" → {tema}{" > " + sub if sub else ""}' for tit, tema, sub in (ejemplos or [])
+              if (tema, sub) in validos]
+    if not lineas:
+        return ""
+    return ("\nEJEMPLOS de cómo clasifica nuestro equipo acuerdos parecidos (sigue el mismo criterio):\n"
+            + "\n".join(lineas) + "\n")
+
+
+def procesar_texto(nombre: str, texto: str, terminos: list, canton_dado: str = "", avance=None,
+                   ejemplos=None) -> dict:
     """Lo mismo que procesar_acta, pero a partir del texto ya extraído (se usa también para la cola)."""
     avance = avance or (lambda msg, p: None)
     if len(re.sub(r"\s", "", texto)) < 200:
@@ -168,12 +180,13 @@ def procesar_texto(nombre: str, texto: str, terminos: list, canton_dado: str = "
     acuerdos, vistos, asis_r = [], set(), []
     partes = fragmentos(texto, ia.TAM_FRAGMENTO)
     lista_tesauro = tz.para_prompt(terminos)
+    txt_ejemplos = bloque_ejemplos(ejemplos, terminos)
 
     for i, parte in enumerate(partes, start=1):
         avance(f"Buscando acuerdos (parte {i} de {len(partes)})", 0.35 + 0.6 * (i - 1) / len(partes))
         con_asis = i == 1  # la lista de asistencia está al inicio: se pide en la misma consulta
         prompt = PROMPT_ACUERDOS.format(
-            i=i, n=len(partes), archivo=nombre, tesauro=lista_tesauro, texto=parte,
+            i=i, n=len(partes), archivo=nombre, tesauro=lista_tesauro, texto=parte, ejemplos=txt_ejemplos,
             extra_asistencia=EXTRA_ASISTENCIA.format(cargos=", ".join(CARGOS)) if con_asis else "",
             campo_asistencia=(',\n  "asistencia": [{"nombre": "", "cargo": "", "nota": "", "estado": "", '
                               '"sustituye_a": ""}]') if con_asis else "",

@@ -34,11 +34,26 @@ def trabajando() -> bool:
     return any(h is not None and h.is_alive() for h in (ESTADO["hilo"], ESTADO["hilo_rec"]))
 
 
+_EJ = {"t": 0.0, "lista": []}
+
+
+def _ejemplos() -> list:
+    """Correcciones del equipo para dárselas a la IA como ejemplo (se refrescan cada 10 minutos)."""
+    if time.time() - _EJ["t"] > 600:
+        try:
+            _EJ["lista"] = almacen.ejemplos_manuales(30)
+        except Exception:
+            _EJ["lista"] = []
+        _EJ["t"] = time.time()
+    return _EJ["lista"]
+
+
 def _leer_con_espera(item: dict, terminos: list) -> dict:
     """Lee un acta con la IA. Si se alcanzó el límite por minuto, espera y reintenta (hasta ~8 minutos)."""
     for _ in range(8):
         try:
-            return extractor.procesar_texto(item["archivo"], item["texto"], terminos, item["canton_dado"] or "")
+            return extractor.procesar_texto(item["archivo"], item["texto"], terminos, item["canton_dado"] or "",
+                                            ejemplos=_ejemplos())
         except ia.LimiteMinuto:
             ESTADO["trabajando_en"] = f"{item['archivo']} (esperando el límite por minuto de la IA)"
             time.sleep(60)

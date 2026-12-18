@@ -306,6 +306,8 @@ details.acu[open] .acu-adel {{ display: none; }}
 .mc-l {{ display: flex; flex-wrap: wrap; gap: 6px; }}
 .mc-l span {{ font-size: 13px; color: #33475B; background: {AIRE}; border-radius: 8px; padding: 4px 10px; }}
 .mc-l b {{ color: {AZUL}; }}
+[class*="st-key-sugfila_"] {{ border-top: 1px solid {LINEA}; padding-top: 8px; justify-content: space-between; }}
+[class*="st-key-sugfila_"] [data-testid="stMarkdownContainer"] p {{ margin: 0; }}
 .lm-lista {{ margin: 2px 0 6px; }}
 .lm-mes {{ display: flex; align-items: center; gap: 10px; margin: 16px 0 2px; font-size: 13px; font-weight: 800;
   color: #2C6A8C; }}
@@ -3170,6 +3172,51 @@ def aplicar_tesauro(viejo: list, nuevo: list, palabras_nuevas_a_todos: bool = Tr
     return cambios
 
 
+def _leer_descartadas() -> set:
+    try:
+        return set(json.loads(almacen.leer_config("sugerencias_descartadas") or "[]"))
+    except (ValueError, TypeError):
+        return set()
+
+
+def sugerencias_tesauro():
+    """Palabras clave que la plataforma aprende de las correcciones a mano del equipo."""
+    if df_todos.empty or "manual" not in df_todos or not df_todos.manual.any():
+        return
+    desc = _leer_descartadas()
+    filas = zip(df_todos.titulo, df_todos.tema, df_todos.subtema, df_todos.manual)
+    sug = tz.sugerir_sinonimos(terminos, filas, desc)
+    if not sug:
+        return
+    with st.container(border=True, key="sug_tesauro"):
+        st.markdown(f"#### :material/lightbulb: Sugerencias aprendidas de sus correcciones · {len(sug)}")
+        st.caption("Palabras que aparecen en varios acuerdos que su equipo corrigió a mano hacia un mismo subtema. "
+                   "Al agregarlas, la IA y la clasificación automática las tendrán en cuenta.")
+        for k, (w, tema, sub, n, ej) in enumerate(sug):
+            with st.container(key=f"sugfila_{k}", horizontal=True, vertical_alignment="center"):
+                st.markdown(f"**«{esc(w)}»** → {esc(tema)} › {esc(sub)}  \n"
+                            f"<span style='color:{GRIS_TEXTO};font-size:13px'>En {n} acuerdos corregidos, como: "
+                            f"{esc(ej[0][:90])}</span>", unsafe_allow_html=True)
+                if st.button("Agregar", key=f"sug_si_{k}", icon=":material/add:", type="primary"):
+                    viejo = terminos
+                    texto_n = tz.agregar_sinonimo(texto_tesauro(), tema, sub, w)
+                    nuevo = tz.parsear(texto_n)
+                    cambios = aplicar_tesauro(viejo, nuevo, True)
+                    almacen.guardar_config("tesauro", texto_n)
+                    if cambios:
+                        almacen.reclasificar([(i, t[0], t[1]) for i, _, _, _, _, t in cambios])
+                    almacen.registrar(quien(), "Agregó palabra sugerida al tesauro",
+                                      f"«{w}» → {tema} › {sub} · {len(cambios)} acuerdos actualizados")
+                    st.session_state["tesauro_v"] = st.session_state.get("tesauro_v", 0) + 1
+                    st.toast(f"Se agregó «{w}» a {sub}." + (f" {len(cambios)} acuerdos se actualizaron." if cambios
+                                                            else ""), icon=":material/task_alt:")
+                    st.rerun()
+                if st.button("Descartar", key=f"sug_no_{k}", type="tertiary"):
+                    desc.add(f"{w}|{tema}|{sub}")
+                    almacen.guardar_config("sugerencias_descartadas", json.dumps(sorted(desc), ensure_ascii=False))
+                    st.rerun()
+
+
 def seccion_tesauro():
     st.write("Una línea por subtema: `Tema > Subtema | sinónimo; sinónimo`. También puede pegar tres columnas "
              "de Excel (tema, subtema, sinónimos). Lo que no encaje queda como **Sin clasificar**: "
@@ -3177,9 +3224,11 @@ def seccion_tesauro():
     st.caption(f"Además existe siempre el tema **{tz.TRAMITE}** (aprobación de actas y orden del día). No hace falta "
                "escribirlo: esos acuerdos se reconocen solos, no se muestran al público y no cuentan en los análisis. "
                "Si un acuerdo quedó ahí por error, corríjalo en «Acuerdos publicados».")
+    sugerencias_tesauro()
     c1, c2 = st.columns(2, gap="large")
     with c1:
-        texto = st.text_area("Tesauro", texto_tesauro(), height=440, label_visibility="collapsed")
+        texto = st.text_area("Tesauro", texto_tesauro(), height=440, label_visibility="collapsed",
+                             key=f"tesauro_txt_{st.session_state.get('tesauro_v', 0)}")
         a_todos = st.checkbox("Aplicar las palabras clave nuevas también a acuerdos que ya tienen tema", value=True,
                               help="Si agrega, por ejemplo, «recolección de desechos» a Residuos sólidos, los acuerdos "
                                    "que mencionan esas palabras pasan a ese subtema. Los que usted corrigió a mano "

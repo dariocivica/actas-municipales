@@ -146,3 +146,79 @@ def frases_nuevas(viejo: list[Termino], nuevo: list[Termino]) -> dict:
         if nuevas:
             out[t.etiqueta] = nuevas
     return out
+
+
+VACIAS = set("""a al ante bajo con contra de del desde durante e el en entre hacia hasta la las le les lo los mas mediante
+no o otra otras otro otros para pero por que se segun sin sobre su sus un una unas uno unos y ya este esta estos estas
+ese esa dicho dicha cual cuales como donde cuando muy tambien acuerdo acuerdos aprobar aprueba aprobacion aprobado
+autorizar autorizacion solicitud solicita solicitar senor senora senores concejo municipal municipalidad canton
+cantonal alcalde alcaldia alcaldesa sesion ordinaria extraordinaria propuesta proyecto mocion presentada presentado
+nota oficio trasladar traslado respuesta informe tramite numero ano anos parte favor caso fin""".split())
+
+
+def _palabras(titulo: str) -> set:
+    toks = [w for w in re.findall(r"[a-zñ0-9]+", norm(titulo)) if len(w) >= 4 and w not in VACIAS
+            and not w.isdigit()]
+    pares = {f"{a} {b}" for a, b in zip(toks, toks[1:])}
+    return set(toks) | pares
+
+
+def sugerir_sinonimos(terminos: list, filas, descartadas: set, maximo: int = 15) -> list:
+    """Palabras que aparecen en varios acuerdos corregidos a mano hacia un mismo subtema y casi nunca en otros.
+    «filas»: iterable de (titulo, tema, subtema, manual). Devuelve [(palabra, tema, subtema, veces, ejemplos)]."""
+    por_t = {(x.tema, x.subtema): x for x in terminos if x.tema != TRAMITE}
+    ya = {k: {norm(s) for s in x.sinonimos} | {norm(x.tema), norm(x.subtema)} for k, x in por_t.items()}
+    todas_sin = {norm(s) for x in terminos for s in x.sinonimos}
+    total, en_grupo, ejemplos = {}, {}, {}
+    for tit, tema, sub, manual in filas:
+        ws = _palabras(tit)
+        for w in ws:
+            total[w] = total.get(w, 0) + 1
+        if manual and (tema, sub) in por_t:
+            for w in ws:
+                k = (w, tema, sub)
+                en_grupo[k] = en_grupo.get(k, 0) + 1
+                ejemplos.setdefault(k, []).append(tit)
+    cand = []
+    for (w, tema, sub), n in en_grupo.items():
+        if n < 2 or f"{w}|{tema}|{sub}" in descartadas or w in todas_sin:
+            continue
+        if any(w in s or s in w for s in ya[(tema, sub)] if len(s) >= 4):
+            continue
+        especificidad = n / total.get(w, n)
+        if especificidad < 0.6:
+            continue
+        cand.append((n * especificidad + (0.5 if " " in w else 0), w, tema, sub, n, ejemplos[(w, tema, sub)][:3]))
+    cand.sort(key=lambda x: -x[0])
+    salida, por_sub, usadas = [], {}, set()
+    for _, w, tema, sub, n, ej in cand:
+        if por_sub.get((tema, sub), 0) >= 2 or any(w in u or u in w for u in usadas if (u, tema, sub)):
+            continue
+        salida.append((w, tema, sub, n, ej))
+        por_sub[(tema, sub)] = por_sub.get((tema, sub), 0) + 1
+        usadas.add(w)
+        if len(salida) >= maximo:
+            break
+    return salida
+
+
+def agregar_sinonimo(texto: str, tema: str, sub: str, palabra: str) -> str:
+    """Devuelve el texto del tesauro con «palabra» agregada como sinónimo de Tema > Subtema."""
+    lineas = texto.splitlines()
+    for i, linea in enumerate(lineas):
+        if ">" not in linea or linea.strip().startswith("#"):
+            continue
+        izq, sep, der = linea.partition("|")
+        t, _, s = izq.partition(">")
+        if norm(t) == norm(tema) and norm(s) == norm(sub):
+            der = der.strip()
+            lineas[i] = f"{izq.rstrip()} | {der + '; ' if der else ''}{palabra}"
+            return "\n".join(lineas)
+    # Formato de columnas (Excel) u otra forma: se reescribe todo en el formato «Tema > Subtema | sinónimos»
+    nuevos = []
+    for x in parsear(texto):
+        if x.tema == TRAMITE:
+            continue
+        sins = list(x.sinonimos) + ([palabra] if (norm(x.tema), norm(x.subtema)) == (norm(tema), norm(sub)) else [])
+        nuevos.append(f"{x.tema} > {x.subtema} | {'; '.join(sins)}")
+    return "\n".join(nuevos)

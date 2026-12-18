@@ -176,6 +176,28 @@ def acta_por_huella(huella: str):
     return dict(zip(["archivo", "canton", "creado", "subido_por", "estado", "id"], fila)) if fila else None
 
 
+def ejemplos_manuales(maximo: int = 30) -> list[tuple[str, str, str]]:
+    """Acuerdos que el equipo clasificó a mano (los más recientes, variando de tema): [(título, tema, subtema)]."""
+    with motor().connect() as con:
+        filas = con.execute(text("SELECT titulo, tema, subtema FROM acuerdos WHERE manual=1 AND tema <> 'Sin clasificar' "
+                                 "AND titulo <> '' ORDER BY fecha DESC LIMIT 600")).fetchall()
+    por_tema, vistos = {}, set()
+    for t, tema, sub in filas:
+        clave = (t or "").strip().lower()
+        if clave in vistos:
+            continue
+        vistos.add(clave)
+        por_tema.setdefault((tema, sub or ""), []).append((t.strip(), tema, sub or ""))
+    salida = []
+    while len(salida) < maximo and any(por_tema.values()):  # uno de cada subtema por vuelta, para variar
+        for k in list(por_tema):
+            if por_tema[k]:
+                salida.append(por_tema[k].pop(0))
+                if len(salida) >= maximo:
+                    break
+    return salida
+
+
 def acta_por_url(url: str):
     """Si ya existe un acta cargada desde ese mismo enlace, devuelve sus datos."""
     if not url:
