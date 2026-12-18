@@ -87,6 +87,9 @@ def _procesar(terminos: list) -> None:
                     almacen.error_en_cola(item["id"], str(e))
                     ESTADO["ultimo_error"] = f"{item['archivo']}: {e}"
                     final = item["intentos"] >= 2
+                    if final:
+                        almacen.registrar(item["subido_por"] or "cola", "Error al leer acta",
+                                          f"{item['archivo']} · {str(e)[:200]}")
                     _resultado(item["archivo"], item["subido_por"] or "", "error" if final else "reintento",
                                f"{e} (se dejó de intentar: revíselo en la cola de lectura)" if final else
                                f"{e} (se volverá a intentar)")
@@ -240,8 +243,10 @@ def _recibir(archivos: list, canton_dado: str, quien: str, publicar: bool, solo_
                 continue
             except Exception as e:
                 _resultado(nombre, quien, "error", str(e))
+                almacen.registrar(quien, "Error al leer acta", f"{nombre} · {str(e)[:200]}")
                 continue
             if len("".join(texto.split())) < 200:
+                almacen.registrar(quien, "Error al leer acta", f"{nombre} · sin texto")
                 _resultado(nombre, quien, "error", "No se encontró texto en el archivo.")
                 continue
             almacen.encolar(nombre_arch if not url else nombre_arch, texto, canton_dado, huella, quien, publicar,

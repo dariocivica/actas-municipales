@@ -308,6 +308,9 @@ details.acu[open] .acu-adel {{ display: none; }}
 .mc-l b {{ color: {AZUL}; }}
 [class*="st-key-sugfila_"] {{ border-top: 1px solid {LINEA}; padding-top: 8px; justify-content: space-between; }}
 [class*="st-key-sugfila_"] [data-testid="stMarkdownContainer"] p {{ margin: 0; }}
+.le td {{ font-variant-numeric: tabular-nums; }}
+.le-a {{ margin-left: 6px; font-size: 12px; font-weight: 700; color: #9A3F18; background: #FBE6DC; border-radius: 999px;
+  padding: 2px 8px; }}
 .lm-lista {{ margin: 2px 0 6px; }}
 .lm-mes {{ display: flex; align-items: center; gap: 10px; margin: 16px 0 2px; font-size: 13px; font-weight: 800;
   color: #2C6A8C; }}
@@ -2983,6 +2986,11 @@ def seccion_cargar():
         solo_asis = st.checkbox("Si un acta ya estaba cargada, agregarle solo la lista de asistencia", value=True,
                                 help="Sirve para las actas que subió antes de que existiera la asistencia. "
                                      "Los acuerdos no se duplican. Revise el resultado en la pestaña «Corregir asistencia».")
+    n_lote = len(archivos or []) + len(enlaces)
+    if n_lote > 25:
+        st.warning(f"Va a procesar {n_lote} actas de una vez. Para no saturar la memoria del servidor gratuito, "
+                   "es más seguro hacerlo en tandas de unas 20: suba estas, espere a que el recuadro de avance "
+                   "diga que terminó y luego suba las siguientes.", icon=":material/warning:")
     if st.button("Procesar actas", type="primary", disabled=not (archivos or enlaces) or not terminos,
                  icon=":material/auto_awesome:"):
         lote = [(f.name, f.getvalue()) for f in archivos] + [(u, None) for u in enlaces]
@@ -2993,6 +3001,82 @@ def seccion_cargar():
         st.session_state["carga_desde"] = _time_mod.time() - 5
         st.rerun()
     avance_carga()
+    lectura_del_equipo()
+
+
+def lectura_del_equipo():
+    """Lo que el servidor está leyendo y lo que cada persona del equipo subió y se leyó hoy."""
+    activo = cola.trabajando()
+
+    def dibujar():
+        hoy0 = pd.Timestamp.now(tz="America/Costa_Rica").normalize().timestamp()
+        try:
+            b = almacen.bitacora_df(3000)
+        except Exception:
+            b = pd.DataFrame(columns=["momento", "usuario", "accion", "detalle"])
+        b = b[b.momento >= hoy0]
+        env = b[b.accion == "Envió actas a procesar"]
+        env = env.assign(n=env.detalle.str.extract(r"(\d+)")[0].fillna(0).astype(int))
+        leidas = b[b.accion == "Cargó acta"].groupby("usuario").size()
+        errores = b[b.accion == "Error al leer acta"].groupby("usuario").size()
+        repetidas = b[b.accion.isin(["Intentó cargar un acta repetida", "Agregó asistencia a un acta"])] \
+            .groupby("usuario").size()
+        enviadas = env.groupby("usuario").n.sum()
+        try:
+            en_cola = cola_df_seguro()
+        except Exception:
+            en_cola = pd.DataFrame()
+        trabajando = cola.trabajando()
+        if not trabajando and env.empty and en_cola.empty:
+            return
+        with st.container(border=True, key="lectura_equipo"):
+            st.markdown("##### :material/groups: Lectura de actas del equipo · hoy")
+            if trabajando:
+                prep = cola.ESTADO["preparando"]
+                ahora = (f"sacando el texto de **{prep[0]}**" if prep else
+                         f"leyendo **{cola.ESTADO['trabajando_en']}**" if cola.ESTADO["trabajando_en"] else "preparando")
+                st.markdown(f":green[●] **El servidor está trabajando:** {ahora}"
+                            + (f" · {len(en_cola)} en espera" if len(en_cola) else "") + ".")
+            elif len(en_cola):
+                st.markdown(f":orange[●] **{len(en_cola)} acta(s) esperan en la cola de lectura** (por falta de cuota de "
+                            "la IA o por errores). Se leerán solas; también puede usar «Procesar cola ahora».")
+            else:
+                st.markdown(":gray[●] El servidor no está leyendo actas en este momento.")
+            filas = ""
+            for u in sorted(set(enviadas.index) | set(leidas.index) | set(errores.index), key=str.lower):
+                n_e, n_l = int(enviadas.get(u, 0)), int(leidas.get(u, 0))
+                n_x, n_r = int(errores.get(u, 0)), int(repetidas.get(u, 0))
+                lote = cola.avance_lote(u)
+                curso = (f"{lote['faltan']} por leer" if lote and lote.get("activo") and lote["faltan"] else "")
+                sin_rastro = max(n_e - n_l - n_x - n_r - (lote["faltan"] if lote and lote.get("activo") else 0)
+                                 - int((en_cola.subido_por == u).sum() if len(en_cola) else 0), 0)
+                alerta = (f'<span class="le-a">⚠ {sin_rastro} sin terminar</span>' if sin_rastro and not trabajando
+                          else "")
+                filas += (f"<tr><td><b>{esc(nombre_usuario(u))}</b></td><td>{n_e}</td><td>{n_l}</td>"
+                          f"<td>{n_r or '—'}</td><td>{n_x or '—'}</td><td>{curso or ('' if alerta else '—')}{alerta}</td></tr>")
+            if filas:
+                st.markdown(f'<div class="mc le"><table><tr><th>Persona</th><th>Subidas</th><th>Leídas</th>'
+                            f'<th>Repetidas</th><th>Con error</th><th>Estado</th></tr>{filas}</table></div>',
+                            unsafe_allow_html=True)
+            if "sin terminar" in filas:
+                st.caption("«Sin terminar» son actas que se subieron pero no se leyeron ni quedaron en la cola: "
+                           "probablemente la aplicación se reinició mientras las procesaba. Hay que volver a "
+                           "subirlas (las que ya se leyeron se detectan como repetidas y no se duplican).")
+    st.fragment(dibujar, run_every=8 if activo else None)()
+
+
+def cola_df_seguro() -> pd.DataFrame:
+    d = almacen.cola_df()
+    return d[d.intentos < 3] if len(d) else d
+
+
+def nombre_usuario(u: str) -> str:
+    try:
+        U = USUARIOS_CACHE if "USUARIOS_CACHE" in globals() else almacen.usuarios_df()
+        n = U[U.usuario == u].nombre
+        return (n.iloc[0] or u) if len(n) else u
+    except Exception:
+        return u
 
 
 def avance_carga():
