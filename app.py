@@ -2993,13 +2993,29 @@ def seccion_cargar():
                    "diga que terminó y luego suba las siguientes.", icon=":material/warning:")
     if st.button("Procesar actas", type="primary", disabled=not (archivos or enlaces) or not terminos,
                  icon=":material/auto_awesome:"):
-        lote = [(f.name, f.getvalue()) for f in archivos] + [(u, None) for u in enlaces]
         canton_f = "" if canton_dado.startswith("(") else canton_dado
-        cola.recibir(lote, canton_f, quien(), publicar_ya, solo_asis, terminos)
-        almacen.registrar(quien(), "Envió actas a procesar", f"{len(lote)} archivo(s)")
+        barra = st.progress(0.0, text="Guardando las actas en la cola…")
+
+        def avance_g(i, n, nombre):
+            barra.progress(min(i / n, 1.0) if n else 1.0,
+                           text=f"Guardando en la cola {min(i + 1, n)} de {n}: {nombre}" if nombre else "Listo")
+        archivos_b = []
+        for f in archivos:
+            archivos_b.append((f.name, f.getvalue()))
+        cuenta = cola.guardar_al_subir(archivos_b, enlaces, canton_f, quien(), publicar_ya, solo_asis, avance_g)
+        del archivos_b
+        cola.despertar(terminos)
+        guardadas = cuenta["cola"] + cuenta["temporal"]
+        st.session_state["aviso_carga"] = (
+            f"**{guardadas} de {len(archivos) + len(enlaces)} actas quedaron guardadas en la cola.** Ya no se pierden "
+            "aunque cierre la página o se acabe la cuota de la IA."
+            + (f" {cuenta['repetidas']} ya estaban cargadas." if cuenta["repetidas"] else "")
+            + (f" {cuenta['errores']} no se pudieron abrir (vea el detalle abajo)." if cuenta["errores"] else ""))
         st.session_state.subida_n = st.session_state.get("subida_n", 0) + 1
         st.session_state["carga_desde"] = _time_mod.time() - 5
         st.rerun()
+    if st.session_state.get("aviso_carga"):
+        st.success(st.session_state.pop("aviso_carga"), icon=":material/inventory:")
     avance_carga()
     lectura_del_equipo()
 
@@ -3026,17 +3042,24 @@ def lectura_del_equipo():
             en_cola = cola_df_seguro()
         except Exception:
             en_cola = pd.DataFrame()
+        try:
+            temps = almacen.temporales_df()
+        except Exception:
+            temps = pd.DataFrame()
         trabajando = cola.trabajando()
         if not trabajando and env.empty and en_cola.empty:
             return
         with st.container(border=True, key="lectura_equipo"):
             st.markdown("##### :material/groups: Lectura de actas del equipo · hoy")
             if trabajando:
-                prep = cola.ESTADO["preparando"]
-                ahora = (f"sacando el texto de **{prep[0]}**" if prep else
-                         f"leyendo **{cola.ESTADO['trabajando_en']}**" if cola.ESTADO["trabajando_en"] else "preparando")
-                st.markdown(f":green[●] **El servidor está trabajando:** {ahora}"
-                            + (f" · {len(en_cola)} en espera" if len(en_cola) else "") + ".")
+                try:
+                    n_temp = len(almacen.temporales_df())
+                except Exception:
+                    n_temp = 0
+                st.markdown(f":green[●] **El servidor está trabajando:** {esc(cola.ahora_texto())}"
+                            + (f" · {len(en_cola)} en la cola de lectura" if len(en_cola) else "")
+                            + (f" · {n_temp} escaneos o enlaces esperando su texto" if n_temp else "")
+                            + f" · lee hasta {cola.LECTORES} actas a la vez.")
             elif len(en_cola):
                 st.markdown(f":orange[●] **{len(en_cola)} acta(s) esperan en la cola de lectura** (por falta de cuota de "
                             "la IA o por errores). Se leerán solas; también puede usar «Procesar cola ahora».")
@@ -3049,7 +3072,8 @@ def lectura_del_equipo():
                 lote = cola.avance_lote(u)
                 curso = (f"{lote['faltan']} por leer" if lote and lote.get("activo") and lote["faltan"] else "")
                 sin_rastro = max(n_e - n_l - n_x - n_r - (lote["faltan"] if lote and lote.get("activo") else 0)
-                                 - int((en_cola.subido_por == u).sum() if len(en_cola) else 0), 0)
+                                 - int((en_cola.subido_por == u).sum() if len(en_cola) else 0)
+                                 - int((temps.subido_por == u).sum() if len(temps) else 0), 0)
                 alerta = (f'<span class="le-a">⚠ {sin_rastro} sin terminar</span>' if sin_rastro and not trabajando
                           else "")
                 filas += (f"<tr><td><b>{esc(nombre_usuario(u))}</b></td><td>{n_e}</td><td>{n_l}</td>"
@@ -3110,10 +3134,8 @@ def avance_carga():
             st.markdown(f"{':material/sync:' if trabajando_ahora else ':material/task_alt:'} {titulo}")
             st.progress(hechas / lote["total"] if lote["total"] else 1.0, text=" · ".join(partes))
             if trabajando_ahora:
-                prep = cola.ESTADO["preparando"]
-                ahora_txt = (f"Sacando el texto de {prep[0]}" if prep else
-                             f"Leyendo {cola.ESTADO['trabajando_en']}" if cola.ESTADO["trabajando_en"] else "Preparando")
-                st.caption(f"{ahora_txt}. Puede cerrar esta página, cambiar de pestaña o apagar la pantalla: el "
+                ahora_txt = cola.ahora_texto().capitalize()
+                st.caption(f"{esc(ahora_txt)}. Puede cerrar esta página, cambiar de pestaña o apagar la pantalla: el "
                            "trabajo sigue en el servidor.")
             elif lote["faltan"]:
                 st.caption("El proceso se detuvo antes de terminar (por ejemplo, porque la aplicación se reinició). "

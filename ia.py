@@ -21,6 +21,7 @@ import re
 
 import requests
 
+import threading
 import time
 
 
@@ -120,6 +121,20 @@ def _cuota_diaria(r) -> bool:
     return "perday" in t.replace("_", "").replace(" ", "") or "per day" in t or "daily" in t
 
 
+_RITMO = {"candado": threading.Lock(), "ultimo": 0.0}
+CONSULTAS_POR_MINUTO = float(os.getenv("GEMINI_RPM", "8"))  # límite propio, por debajo del de Google
+
+
+def _esperar_turno():
+    """Reparte las consultas en el tiempo: como máximo GEMINI_RPM por minuto, aunque se lean varias actas a la vez."""
+    intervalo = 60.0 / max(CONSULTAS_POR_MINUTO, 1)
+    with _RITMO["candado"]:
+        espera = _RITMO["ultimo"] + intervalo - time.time()
+        if espera > 0:
+            time.sleep(espera)
+        _RITMO["ultimo"] = time.time()
+
+
 def _post_gemini(cuerpo: dict) -> dict:
     """Envía la consulta. Si un modelo agotó su cuota del día, pasa al siguiente automáticamente."""
     _al_dia()
@@ -127,6 +142,7 @@ def _post_gemini(cuerpo: dict) -> dict:
         if modelo in USO["agotados"]:
             continue
         for intento in range(5):
+            _esperar_turno()
             r = requests.post(f"{GEMINI_URL}/models/{modelo}:generateContent",
                               params={"key": os.getenv("GEMINI_API_KEY", "")}, json=cuerpo, timeout=600)
             if r.status_code == 429 and _cuota_diaria(r):

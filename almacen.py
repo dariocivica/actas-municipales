@@ -45,6 +45,10 @@ ESQUEMA = [
     """CREATE TABLE IF NOT EXISTS cola (
         id TEXT PRIMARY KEY, archivo TEXT, canton_dado TEXT, texto TEXT, huella TEXT, subido_por TEXT,
         publicar INTEGER DEFAULT 0, creado REAL, intentos INTEGER DEFAULT 0, error TEXT)""",
+    # Escaneos y enlaces que todavía no tienen su texto: se guardan un momento y se borran al sacar el texto
+    """CREATE TABLE IF NOT EXISTS temporales (
+        id TEXT PRIMARY KEY, nombre TEXT, datos BYTEA_O_BLOB, tamano INTEGER DEFAULT 0, canton_dado TEXT,
+        subido_por TEXT, publicar INTEGER DEFAULT 0, url TEXT, tipo TEXT, huella TEXT, creado REAL)""",
 ]
 # Columnas agregadas en versiones posteriores (se crean solas si faltan)
 MIGRACIONES = ["ALTER TABLE acuerdos ADD COLUMN manual INTEGER DEFAULT 0",
@@ -74,9 +78,10 @@ def _url() -> str:
 @lru_cache(maxsize=1)
 def motor():
     eng = create_engine(_url(), pool_pre_ping=True)
+    binario = "BYTEA" if eng.dialect.name == "postgresql" else "BLOB"
     with eng.begin() as con:
         for sql in ESQUEMA:
-            con.execute(text(sql))
+            con.execute(text(sql.replace("BYTEA_O_BLOB", binario)))
     for sql in MIGRACIONES:  # si la columna ya existe, la base de datos da error y se ignora
         try:
             with eng.begin() as con:
@@ -360,6 +365,45 @@ def encolar(archivo: str, texto: str, canton_dado: str, huella: str, subido_por:
                             intentos, error, url) VALUES (:i, :a, :c, :t, :h, :s, :p, :cr, 0, '', :u)"""),
                     dict(i=uuid.uuid4().hex, a=archivo, c=canton_dado, t=texto, h=huella, s=subido_por,
                          p=int(publicar), cr=time.time(), u=url or ""))
+
+
+LIMITE_TEMPORALES = 150 * 1024 * 1024  # no más de 150 MB de escaneos esperando a la vez
+
+
+def guardar_temporal(nombre: str, datos: bytes | None, canton_dado: str, subido_por: str, publicar: bool,
+                     url: str, tipo: str, huella: str) -> None:
+    with motor().begin() as con:
+        con.execute(text("""INSERT INTO temporales (id, nombre, datos, tamano, canton_dado, subido_por, publicar, url,
+                            tipo, huella, creado) VALUES (:i, :n, :d, :t, :c, :s, :p, :u, :ti, :h, :cr)"""),
+                    dict(i=uuid.uuid4().hex, n=nombre, d=datos, t=len(datos or b""), c=canton_dado, s=subido_por,
+                         p=int(publicar), u=url or "", ti=tipo, h=huella or "", cr=time.time()))
+
+
+def temporales_df() -> pd.DataFrame:
+    with motor().connect() as con:
+        return pd.read_sql_query(text("SELECT id, nombre, tamano, canton_dado, subido_por, publicar, url, tipo, huella, "
+                                      "creado FROM temporales ORDER BY creado"), con)
+
+
+def temporal(tid: str):
+    with motor().connect() as con:
+        f = con.execute(text("SELECT nombre, datos, canton_dado, subido_por, publicar, url, tipo, huella "
+                             "FROM temporales WHERE id=:i"), dict(i=tid)).fetchone()
+    if not f:
+        return None
+    d = dict(zip(["nombre", "datos", "canton_dado", "subido_por", "publicar", "url", "tipo", "huella"], f))
+    d["datos"] = bytes(d["datos"]) if d["datos"] is not None else None
+    return d
+
+
+def quitar_temporal(tid: str) -> None:
+    with motor().begin() as con:
+        con.execute(text("DELETE FROM temporales WHERE id=:i"), dict(i=tid))
+
+
+def espacio_temporales() -> int:
+    with motor().connect() as con:
+        return int(con.execute(text("SELECT COALESCE(SUM(tamano), 0) FROM temporales")).scalar() or 0)
 
 
 def cola_df() -> pd.DataFrame:

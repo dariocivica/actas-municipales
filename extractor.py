@@ -95,6 +95,23 @@ def texto_docx(datos: bytes) -> str:
     return "\n".join(lineas)
 
 
+def texto_rapido(nombre: str, datos: bytes):
+    """Texto del archivo si se puede sacar al instante (PDF con texto, Word o .txt). None si es un escaneo."""
+    ext = Path(nombre).suffix.lower()
+    if ext == ".pdf":
+        doc = fitz.open(stream=datos, filetype="pdf")
+        textos = []
+        for pagina in doc:
+            t = pagina.get_text()
+            if len(t.strip()) < 80:  # al menos una página escaneada: necesita OCR
+                return None
+            textos.append(t)
+        return "\n\n".join(textos)
+    if ext == ".docx":
+        return texto_docx(datos)
+    return datos.decode("utf-8", errors="replace")
+
+
 def extraer_texto(nombre: str, datos: bytes, avance=None) -> str:
     ext = Path(nombre).suffix.lower()
     if ext == ".pdf":
