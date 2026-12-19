@@ -302,16 +302,19 @@ def _leer_uno(item: dict, terminos: list, alto: threading.Event) -> bool:
         with _mutex:
             if nombre in ESTADO["leyendo"]:
                 ESTADO["leyendo"].remove(nombre)
-    estado = "publicada" if item["publicar"] else "borrador"
+    sin_acuerdos = len(res["acuerdos"]) == 0  # un acta sin acuerdos no necesita revisión: se publica directo
+    publicar = bool(item["publicar"]) or sin_acuerdos
+    estado = "publicada" if publicar else "borrador"
     almacen.guardar_acta(nombre, res, quien, item["huella"], estado, url=item.get("url") or "")
     almacen.quitar_de_cola(item["id"])
     almacen.registrar(quien or "cola", "Cargó acta",
                       f"{nombre} · {res['canton']} · {len(res['acuerdos'])} acuerdos · "
-                      f"{'publicada' if item['publicar'] else 'pendiente de revisión'}")
+                      f"{'publicada sin acuerdos' if sin_acuerdos else 'publicada' if publicar else 'pendiente de revisión'}")
     _resultado(mostrar, quien, "ok",
                f"{len(res['acuerdos'])} acuerdos · {len(res.get('asistencia', []))} en la asistencia · "
                f"{res['canton']}{(' · ' + res['fecha']) if res.get('fecha') else ''}"
-               f"{'' if item['publicar'] else ' · quedó en Revisión'}")
+               + (" · no tiene acuerdos: se publicó directo" if sin_acuerdos else
+                  "" if publicar else " · quedó en Revisión"))
     with _mutex:
         ESTADO["procesadas"] += 1
     return True

@@ -3428,8 +3428,22 @@ def _rev_elegir(acta_id: str):
     st.session_state["rev_sel"] = acta_id
 
 
+def publicar_pendientes_sin_acuerdos() -> int:
+    """Las actas pendientes que no tienen acuerdos se publican solas (no hay nada que revisar)."""
+    vacias = PENDIENTES[PENDIENTES.n_acuerdos.fillna(0).astype(int) == 0] if len(PENDIENTES) else PENDIENTES
+    for a in vacias.itertuples():
+        almacen.aprobar_acta(a.id, "automático")
+        almacen.registrar("automático", "Publicó acta sin acuerdos", f"{a.archivo} · {a.canton}")
+    return len(vacias)
+
+
 def seccion_revision():
     """Bandeja de revisión: actas pendientes a la izquierda y el acta abierta a la derecha."""
+    n_vacias = publicar_pendientes_sin_acuerdos()
+    if n_vacias:
+        st.toast(f"Se publicaron {n_vacias} acta(s) sin acuerdos, que no necesitaban revisión.",
+                 icon=":material/task_alt:")
+        st.rerun()
     if PENDIENTES.empty:
         st.success("No hay actas pendientes de revisión.", icon=":material/task_alt:")
         return
