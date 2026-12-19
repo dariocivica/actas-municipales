@@ -3826,6 +3826,9 @@ def seccion_usuarios():
             yo = sel == quien()
             admins_activos = int(((us.rol == "admin") & (us.activo == 1)).sum())
             ultimo_admin = fila.rol == "admin" and admins_activos <= 1 and not CLAVE_MAESTRA
+            nn_mod = st.text_input("Nombre completo", value=fila.nombre or "", key=f"nom_mod_{sel}",
+                                   help="Es el nombre que se ve en el equipo, las asignaciones y la bitácora. "
+                                        "El usuario para entrar no cambia.")
             nr = st.selectbox("Rol", list(almacen.ROLES), index=list(almacen.ROLES).index(fila.rol)
                               if fila.rol in almacen.ROLES else 1, format_func=nombre_rol, key="rol_mod")
             activo = st.toggle("Cuenta activa", value=bool(fila.activo), key="act_mod")
@@ -3834,8 +3837,14 @@ def seccion_usuarios():
                 if (yo or ultimo_admin) and (nr != "admin" or not activo):
                     st.error("No puede quitarse a sí mismo el rol de Administrador ni dejar la plataforma sin administradores.")
                 else:
-                    almacen.actualizar_usuario(sel, rol=nr, activo=activo)
-                    almacen.registrar(quien(), "Modificó usuario", f"{sel}: {nombre_rol(nr)}, {'activo' if activo else 'inactivo'}")
+                    nombre_nuevo = nn_mod.strip()
+                    if not nombre_nuevo:
+                        st.error("El nombre no puede quedar vacío.")
+                        st.stop()
+                    almacen.actualizar_usuario(sel, rol=nr, activo=activo, nombre=nombre_nuevo)
+                    cambio_n = f", nombre: «{fila.nombre or ''}» → «{nombre_nuevo}»" if nombre_nuevo != (fila.nombre or "") else ""
+                    almacen.registrar(quien(), "Modificó usuario",
+                                      f"{sel}: {nombre_rol(nr)}, {'activo' if activo else 'inactivo'}{cambio_n}")
                     st.success("Cambios guardados.")
                     st.rerun()
             with st.expander("Restablecer contraseña"):
