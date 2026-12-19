@@ -2957,13 +2957,16 @@ def seccion_cargar():
     if not terminos:
         st.warning("Primero guarde su tesauro en la pestaña **Tesauro**.")
     canton_dado = st.selectbox("Cantón de estas actas", ["(detectar automáticamente)"] + CANTONES)
-    modo = st.segmented_control("¿Cómo quiere cargar las actas?", ["Subir archivos", "Pegar enlaces"],
+    modo = st.segmented_control("¿Cómo quiere cargar las actas?",
+                                ["Subir archivos", "Pegar enlaces", "Desde la página de actas"],
                                 default="Subir archivos", key="modo_carga") or "Subir archivos"
     archivos, enlaces = [], []
     if modo == "Subir archivos":
         # La clave cambia después de cada proceso: así los archivos subidos se descartan de la memoria
         archivos = st.file_uploader("Actas", type=["pdf", "docx", "txt"], accept_multiple_files=True,
                                     key=f"subida_{st.session_state.get('subida_n', 0)}")
+    elif modo == "Desde la página de actas":
+        enlaces = desde_pagina_de_actas("" if canton_dado.startswith("(") else canton_dado)
     else:
         texto_enl = st.text_area(
             "Enlaces a las actas publicadas", height=130, key=f"enlaces_{st.session_state.get('subida_n', 0)}",
@@ -3005,6 +3008,7 @@ def seccion_cargar():
         cuenta = cola.guardar_al_subir(archivos_b, enlaces, canton_f, quien(), publicar_ya, solo_asis, avance_g)
         del archivos_b
         cola.despertar(terminos)
+        st.session_state.pop("pag_encontrados", None)
         guardadas = cuenta["cola"] + cuenta["temporal"]
         st.session_state["aviso_carga"] = (
             f"**{guardadas} de {len(archivos) + len(enlaces)} actas quedaron guardadas en la cola.** Ya no se pierden "
@@ -3101,6 +3105,72 @@ def nombre_usuario(u: str) -> str:
         return (n.iloc[0] or u) if len(n) else u
     except Exception:
         return u
+
+
+def _leer_fuentes() -> dict:
+    try:
+        return json.loads(almacen.leer_config("fuentes_actas") or "{}")
+    except (ValueError, TypeError):
+        return {}
+
+
+def desde_pagina_de_actas(canton: str) -> list:
+    """Busca los PDF publicados en la página de actas de una municipalidad y deja escoger cuáles cargar."""
+    fuentes = _leer_fuentes()
+    st.caption("Pegue la dirección de la página donde la municipalidad publica sus actas. La plataforma encuentra los "
+               "PDF y Word que hay en ella y usted escoge cuáles cargar."
+               + (" Si escoge el cantón arriba, la página se recuerda para la próxima vez." if not canton else ""))
+    k_url = f"pag_url_{canton or 'x'}"
+    if k_url not in st.session_state:
+        st.session_state[k_url] = fuentes.get(canton, "")
+    c1, c2 = st.columns([4, 1.4], vertical_alignment="bottom")
+    url_p = c1.text_input("Página de actas", key=k_url, placeholder="https://www.municipalidad.go.cr/actas")
+    if c2.button("Buscar actas", icon=":material/travel_explore:", width="stretch",
+                 disabled=not re.match(r"https?://", url_p or "", re.I)):
+        with st.spinner("Revisando la página…"):
+            try:
+                encontrados = cola.buscar_actas_en_pagina(url_p.strip())
+                st.session_state["pag_encontrados"] = {"url": url_p.strip(), "lista": encontrados}
+                if canton and encontrados and fuentes.get(canton) != url_p.strip():
+                    fuentes[canton] = url_p.strip()
+                    almacen.guardar_config("fuentes_actas", json.dumps(fuentes, ensure_ascii=False))
+                    almacen.registrar(quien(), "Guardó la página de actas de un cantón", f"{canton} · {url_p.strip()}")
+            except ValueError as e:
+                st.session_state.pop("pag_encontrados", None)
+                st.error(str(e))
+    res = st.session_state.get("pag_encontrados")
+    if not res or res["url"] != (url_p or "").strip():
+        if fuentes:
+            with st.expander(f"Páginas de actas guardadas ({len(fuentes)})", icon=":material/bookmark:"):
+                st.markdown("\n".join(f"- **{esc(c)}**: {esc(u)}" for c, u in sorted(fuentes.items())))
+        return []
+    lista = res["lista"]
+    if not lista:
+        st.warning("No se encontraron enlaces a PDF ni Word en esa página. Puede que las actas estén detrás de un "
+                   "buscador, en otra página interna o dentro de Facebook. Pruebe con la página que muestra la lista "
+                   "de actas, o use «Pegar enlaces».", icon=":material/search_off:")
+        return []
+    nuevas = [x for x in lista if not x["ya_cargada"]]
+    hay_marcas = any(x["parece_acta"] for x in nuevas)
+    st.markdown(f"Se encontraron **{len(lista)}** documentos: **{len(nuevas)}** nuevos y "
+                f"**{len(lista) - len(nuevas)}** ya cargados o en proceso.")
+    solo_nuevas = st.toggle("Mostrar solo los nuevos", value=True, key="pag_solo_nuevas")
+    vista = [x for x in lista if not (solo_nuevas and x["ya_cargada"])]
+    if not vista:
+        st.success("Todas las actas de esta página ya están cargadas.", icon=":material/task_alt:")
+        return []
+    tabla = pd.DataFrame([{"Cargar": (not x["ya_cargada"]) and (x["parece_acta"] or not hay_marcas),
+                           "Documento": x["nombre"], "Estado": "Ya cargada" if x["ya_cargada"] else "Nueva",
+                           "Enlace": x["url"]} for x in vista])
+    st.caption("Desmarque lo que no sea un acta (agendas, informes, mociones). Vienen marcados los que parecen actas.")
+    editado = st.data_editor(tabla, hide_index=True, width="stretch", height=min(36 * len(tabla) + 40, 420),
+                             key=f"pag_tabla_{hash(res['url']) % 10**8}_{solo_nuevas}",
+                             disabled=["Documento", "Estado", "Enlace"],
+                             column_config={"Cargar": st.column_config.CheckboxColumn(width="small"),
+                                            "Enlace": st.column_config.LinkColumn(width="medium")})
+    marcados = [u for u, m, e in zip(editado.Enlace, editado.Cargar, editado.Estado) if m and e == "Nueva"]
+    st.caption(f"{plural(len(marcados), 'documento marcado', 'documentos marcados')} para procesar.")
+    return marcados
 
 
 def avance_carga():

@@ -409,7 +409,7 @@ def espacio_temporales() -> int:
 def cola_df() -> pd.DataFrame:
     with motor().connect() as con:
         return pd.read_sql_query(text("SELECT id, archivo, canton_dado, huella, subido_por, publicar, creado, intentos, "
-                                      "error FROM cola ORDER BY creado"), con)
+                                      "error, url FROM cola ORDER BY creado"), con)
 
 
 def cola_siguientes(limite: int = 50) -> list[dict]:

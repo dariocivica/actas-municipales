@@ -185,6 +185,87 @@ def descargar(url: str) -> tuple[str, bytes]:
     raise ValueError("El enlace no lleva a un PDF, Word ni texto.")
 
 
+class _Enlaces(__import__("html.parser").parser.HTMLParser):
+    """Recoge los enlaces <a href> de una página con su texto visible."""
+    def __init__(self):
+        super().__init__()
+        self.enlaces, self._actual, self._texto = [], None, []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            self._actual = dict(attrs).get("href")
+            self._texto = []
+
+    def handle_data(self, data):
+        if self._actual is not None:
+            self._texto.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self._actual is not None:
+            self.enlaces.append((self._actual, " ".join("".join(self._texto).split())))
+            self._actual = None
+
+
+_ES_ARCHIVO = re.compile(r"\.(pdf|docx)(\?|#|$)|drive\.google\.com/(file/d/|open\?id=|uc\?)|dropbox\.com/.+\.(pdf|docx)", re.I)
+_PARECE_ACTA = re.compile(r"acta|sesi[oó]n|ordinaria|extraordinaria", re.I)
+_NO_ES_ACTA = re.compile(r"agenda|orden del d[ií]a|informe|moci[oó]n|presupuesto|reglamento|licitaci|cartel|"
+                         r"convocatoria|edicto|formulario", re.I)
+
+
+def buscar_actas_en_pagina(url_pagina: str) -> list[dict]:
+    """Visita la página donde la municipalidad publica sus actas y devuelve los enlaces a PDF o Word que tiene:
+    [{url, nombre, ya_cargada, parece_acta}]. Lanza ValueError si no se puede leer la página."""
+    from urllib.parse import urljoin
+    try:
+        r = requests.get(url_pagina, timeout=40, allow_redirects=True,
+                         headers={"User-Agent": "Mozilla/5.0 (compatible; CivicaActas/1.0; +https://civicacr.com)"})
+    except requests.RequestException as e:
+        raise ValueError(f"No se pudo abrir la página ({e.__class__.__name__}). Revise que esté en línea.")
+    if r.status_code >= 400:
+        raise ValueError(f"La página respondió con error {r.status_code}. Revise el enlace.")
+    tipo = r.headers.get("Content-Type", "").lower()
+    if r.content[:4] == b"%PDF" or "pdf" in tipo:
+        raise ValueError("Ese enlace es directamente un acta (un PDF). Use la opción «Pegar enlaces».")
+    p = _Enlaces()
+    try:
+        html = r.content.decode("utf-8")
+    except UnicodeDecodeError:
+        html = r.content.decode(r.encoding or "latin-1", errors="replace")
+    try:
+        p.feed(html)
+    except Exception:
+        raise ValueError("No se pudo leer el contenido de la página.")
+    try:
+        cargadas = set(almacen.actas_df().get("url", pd_vacio()).fillna(""))
+    except Exception:
+        cargadas = set()
+    try:
+        en_proceso = set(almacen.cola_df().get("url", pd_vacio()).fillna("")) | set(almacen.temporales_df().url)
+    except Exception:
+        en_proceso = set()
+    vistos, salida = set(), []
+    for href, texto in p.enlaces:
+        if not href or href.startswith(("mailto:", "javascript:", "#")):
+            continue
+        completo = urljoin(r.url, href.strip())
+        if completo in vistos or not _ES_ARCHIVO.search(completo):
+            continue
+        vistos.add(completo)
+        archivo = unquote(urlparse(completo).path.rsplit("/", 1)[-1])
+        nombre = texto if len(texto) >= 4 and texto.lower() not in ("descargar", "ver", "aquí", "aqui", "pdf") \
+            else archivo
+        junto = f"{texto} {archivo}"
+        salida.append({"url": completo, "nombre": nombre or completo,
+                       "ya_cargada": completo in cargadas or completo in en_proceso,
+                       "parece_acta": bool(_PARECE_ACTA.search(junto)) and not _NO_ES_ACTA.search(junto)})
+    return salida
+
+
+def pd_vacio():
+    import pandas as pd
+    return pd.Series(dtype=str)
+
+
 def _preparar_temporales() -> None:
     """Saca el texto de escaneos y enlaces que esperan, los pasa a la cola y borra el archivo temporal."""
     try:
