@@ -440,17 +440,21 @@ def evaluar_confianza(acuerdos: list[dict], terminos: list, avance=None, lote: i
                0.05 + 0.95 * (k + len(grupo)) / len(resto))
         lista = "\n".join(f"{n} | {a['titulo']} | {str(a['texto'])[:500]} | {a['tema']} > {a['subtema']}"
                           for n, a in enumerate(grupo, start=1))
-        r, cuota = None, False
-        for intento in range(2):  # si falla, se reintenta una vez
+        r, cuota, fallos = None, False, 0
+        for _intento in range(8):
             try:
                 r = ia.preguntar_json(PROMPT_CONFIANZA.format(tesauro=lista_tesauro, lista=lista))
                 break
             except ia.CuotaAgotada:
                 cuota = True
                 break
-            except ia.ErrorIA:
-                if intento == 0:
-                    time.sleep(15)
+            except ia.LimiteMinuto:  # la IA está ocupada: se espera y se reintenta (no cuenta como fallo)
+                time.sleep(60)
+            except ia.ErrorIA:  # respuesta mala: se reintenta una vez; después, ese grupo queda como dudoso
+                fallos += 1
+                if fallos >= 2:
+                    break
+                time.sleep(15)
         if cuota:  # se devuelve lo que alcanzó; el resto queda para otro día
             salida["__sin_cuota__"] = "si"
             break

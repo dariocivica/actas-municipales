@@ -64,7 +64,9 @@ MIGRACIONES = ["ALTER TABLE acuerdos ADD COLUMN manual INTEGER DEFAULT 0",
                "ALTER TABLE actas ADD COLUMN url TEXT",
                # Seguridad de la IA al clasificar: "alta" o "baja" (en Revisión solo se muestran los dudosos)
                "ALTER TABLE acuerdos ADD COLUMN confianza TEXT",
-               "ALTER TABLE cola ADD COLUMN url TEXT"]
+               "ALTER TABLE cola ADD COLUMN url TEXT",
+               # Actas seguras apartadas al azar para revisarlas completas (control de la publicación automática)
+               "ALTER TABLE actas ADD COLUMN muestra INTEGER"]
 
 
 def _url() -> str:
@@ -220,6 +222,7 @@ def _actas_df() -> pd.DataFrame:
         if col not in d:
             d[col] = None
     d["estado"] = d["estado"].fillna("publicada")
+    d["muestra"] = d["muestra"].fillna(0).astype(int) if "muestra" in d else 0
     return d
 
 
@@ -337,10 +340,21 @@ def guardar_confianza(valores: dict) -> None:
                     [dict(i=i, c=c) for i, c in valores.items()])
 
 
+def marcar_muestra(acta_id: str, valor: int = 1) -> None:
+    with motor().begin() as con:
+        con.execute(text("UPDATE actas SET muestra=:m WHERE id=:id"), dict(m=valor, id=acta_id))
+
+
+def confirmar_acuerdo(acuerdo_id: str) -> None:
+    """Una persona confirmó que el tema que puso la IA está bien."""
+    with motor().begin() as con:
+        con.execute(text("UPDATE acuerdos SET confianza='alta', manual=1 WHERE id=:id"), dict(id=acuerdo_id))
+
+
 def cambiar_tema(acuerdo_id: str, tema: str, subtema: str) -> None:
     """Corrección hecha a mano por una persona: queda marcada como manual."""
     with motor().begin() as con:
-        con.execute(text("UPDATE acuerdos SET tema=:t, subtema=:s, manual=1 WHERE id=:id"),
+        con.execute(text("UPDATE acuerdos SET tema=:t, subtema=:s, manual=1, confianza='alta' WHERE id=:id"),
                     dict(t=tema, s=subtema, id=acuerdo_id))
 
 

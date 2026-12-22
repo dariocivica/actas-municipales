@@ -270,7 +270,8 @@ details.acu[open] .acu-adel {{ display: none; }}
 .rev-seg {{ display: inline-block; font-size: 13.5px; font-weight: 700; border-radius: 999px; padding: 4px 12px;
   margin-top: 6px; }}
 .rev-seg.ok {{ background: #E1F2EF; color: #2E6B64; }} .rev-seg.duda {{ background: #FBEBD3; color: #8A5A0B; }}
-.rev-seg.mal {{ background: #FBE6DC; color: #9A3F18; }}
+.rev-seg.mal {{ background: #FBE6DC; color: #9A3F18; }} .rev-seg.muestra {{ background: #E3EEF7; color: #1F4E79; }}
+.st-key-rr_tarjeta h4 {{ margin: 6px 0 4px 0; color: {AZUL}; }}
 .rev-cab b {{ display: block; font-size: 19px; color: {AZUL}; font-weight: 800; }}
 .rev-cab span {{ font-size: 12.5px; color: {GRIS_TEXTO}; }}
 .rev-chk {{ display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }}
@@ -3530,51 +3531,166 @@ def _rev_elegir(acta_id: str):
     st.session_state["rev_sel"] = acta_id
 
 
-LOTE_CONFIANZA = 500
-
-
-def calcular_confianza_pendientes(D, sin_rev: list):
-    """Para acuerdos pendientes que se leyeron antes de que existiera la «seguridad de la IA»."""
-    if D.empty or "confianza" not in D:
+def estado_confianza():
+    """La seguridad de los acuerdos viejos se calcula sola en segundo plano; aquí solo se informa."""
+    try:
+        falta = cola.confianza_pendiente(terminos)
+    except Exception:
         return
-    falta = D[(D.confianza == "") & ~D.manual.astype(bool)]
-    falta = falta[~falta.apply(lambda r: tz.no_requiere_revision(r.tema, r.subtema, r.titulo, sin_rev), axis=1)] \
-        if len(falta) else falta
     if falta.empty:
         return
-    total = len(falta)
-    tanda = falta.sort_values(["acta_id", "numero"]).head(LOTE_CONFIANZA)  # de 500 en 500, por actas completas
-    n_t = len(tanda)
-    with st.container(border=True, key="conf_previa"):
-        c1, c2 = st.columns([3, 1.3], vertical_alignment="center")
-        c1.markdown(f"**{plural(total, 'acuerdo pendiente se leyó', 'acuerdos pendientes se leyeron')} antes de "
-                    "que la IA indicara su seguridad**, así que se muestran todos.  \n"
-                    f"<span style='color:{GRIS_TEXTO};font-size:13px'>Se calcula de {LOTE_CONFIANZA} en "
-                    f"{LOTE_CONFIANZA} para que no se quede pegado: primero con las palabras clave del tesauro "
-                    f"(gratis) y el resto con la IA, "
-                    f"{'como máximo una consulta' if n_t <= 25 else f'unas {-(-n_t // 25)} consultas como máximo'} "
-                    f"por tanda (2 a 3 minutos)."
-                    + (f" En total son {-(-total // LOTE_CONFIANZA)} tandas: toque el botón una vez por tanda." if total > LOTE_CONFIANZA else "")
-                    + "</span>", unsafe_allow_html=True)
-        etq = "Calcular seguridad" if total <= LOTE_CONFIANZA else f"Calcular los siguientes {n_t}"
-        if c2.button(etq, icon=":material/verified:", key="conf_calc", width="stretch", type="primary"):
-            barra = st.progress(0.0, text="Empezando…")
-            try:
-                res = extractor.evaluar_confianza(
-                    [dict(id=r.id, titulo=r.titulo, texto=r.texto, tema=r.tema, subtema=r.subtema)
-                     for r in tanda.itertuples()], terminos, lambda m, p: barra.progress(min(p, 1.0), text=m),
-                    guardar=almacen.guardar_confianza)
-            except ia.ErrorIA as e:
-                st.error(f"{e} Lo que alcanzó a calcularse quedó guardado; puede tocar el botón de nuevo para seguir.")
-                return
-            sin_cuota = res.pop("__sin_cuota__", None)
-            n_alta = sum(1 for v in res.values() if v == "alta")
-            almacen.registrar(quien(), "Calculó la seguridad de acuerdos pendientes",
-                              f"{len(res)} acuerdos · {n_alta} seguros")
-            st.toast(f"Listo: {n_alta} de {len(res)} acuerdos quedaron como seguros."
-                     + (" Se acabó la cuota de la IA: el resto puede calcularlo mañana." if sin_cuota else ""),
-                     icon=":material/verified:")
+
+    def dibujar():
+        trab = cola.trabajando()
+        info = cola.ESTADO.get("confianza")
+        n = len(cola.confianza_pendiente(terminos))
+        if not n:
             st.rerun()
+        with st.container(border=True, key="conf_previa"):
+            c1, c2 = st.columns([3, 1.3], vertical_alignment="center")
+            if info:
+                txt = (f"**La app está calculando la seguridad de la IA**: faltan {n:,} acuerdos.".replace(",", " ")
+                       + f"  \n<span style='color:{GRIS_TEXTO};font-size:13px'>Va de 500 en 500 y lo ya calculado "
+                       "queda guardado. Las actas que queden seguras se publican solas.</span>")
+            elif trab:
+                txt = (f"**{n:,} acuerdos esperan su seguridad.**".replace(",", " ")
+                       + f"  \n<span style='color:{GRIS_TEXTO};font-size:13px'>Primero se terminan de leer las "
+                       "actas nuevas; después la app sigue con esto sola.</span>")
+            elif ia.cuota_agotada_hoy():
+                txt = (f"**{n:,} acuerdos esperan su seguridad.**".replace(",", " ")
+                       + f"  \n<span style='color:{GRIS_TEXTO};font-size:13px'>Se acabó la IA gratuita de hoy: "
+                       "la app sigue sola cuando se renueve.</span>")
+            else:
+                txt = (f"**{n:,} acuerdos esperan su seguridad.**".replace(",", " ")
+                       + f"  \n<span style='color:{GRIS_TEXTO};font-size:13px'>La app lo calcula sola en segundo "
+                       "plano (también de noche). Si quiere, puede empezar ya.</span>")
+            c1.markdown(txt, unsafe_allow_html=True)
+            if not trab and not ia.cuota_agotada_hoy():
+                if c2.button("Empezar ahora", icon=":material/play_arrow:", key="conf_calc", width="stretch",
+                             type="primary"):
+                    cola.iniciar(terminos, forzar=True)
+                    st.rerun()
+            elif trab:
+                c2.markdown(f"<div style='text-align:center;color:{GRIS_TEXTO};font-size:13px'>⏳ Trabajando…</div>",
+                            unsafe_allow_html=True)
+    st.fragment(dibujar, run_every=15 if cola.trabajando() else None)()
+
+
+PUNTO_NIVEL = {"ok": "🟢", "duda": "🟡", "mal": "🔴", "muestra": "🔵"}
+
+
+def config_publicacion():
+    """Publicación automática de las actas seguras, con muestra de control."""
+    c = cola.config_publicacion()
+    if st.session_state.pop("aviso_pausa", False):
+        st.toast("Se pausó la publicación automática porque la muestra tenía errores.", icon=":material/pause_circle:")
+    if c["activa"] and c["pausa"]:
+        p = c["pausa"]
+        with st.container(border=True, key="pub_pausa"):
+            k1, k2 = st.columns([3, 1.2], vertical_alignment="center")
+            k1.markdown(f"⏸️ **La publicación automática de actas seguras está en pausa.** Una muestra de control tenía "
+                        f"errores ({esc(p.get('acta', ''))} · {esc(p.get('detalle', ''))}, revisada por "
+                        f"{esc(p.get('quien', ''))} el {esc(p.get('cuando', ''))}). Mientras tanto, las actas seguras "
+                        "esperan aquí su aprobación. Si ya corrigió el tesauro o fue un caso aislado, reanúdela.",
+                        unsafe_allow_html=True)
+            if puede("usuarios") and k2.button("Reanudar", icon=":material/play_circle:", key="pub_reanudar",
+                                               width="stretch", type="primary"):
+                almacen.guardar_config("publicar_seguras_pausa", "null")
+                almacen.registrar(quien(), "Reanudó la publicación automática", "")
+                st.rerun()
+    estado = "apagada" if not c["activa"] else "en pausa" if c["pausa"] else "activada"
+    with st.expander(f"Publicación automática de actas seguras: {estado}", icon=":material/auto_mode:"):
+        st.caption("Un acta es **segura** cuando la IA está segura de todos sus acuerdos y no tiene alertas (fecha, "
+                   "cantón, repetida). Las seguras se publican solas, salvo 1 de cada 10, que se aparta al azar como "
+                   "**muestra de control** (🔵) para que alguien la revise completa. Si una muestra tiene errores, la "
+                   "publicación automática se pausa.")
+        total = c["ok"] + c["error"]
+        if total:
+            st.markdown(f"Muestras revisadas: **{total}** · correctas: **{c['ok']}** · con errores: **{c['error']}**")
+        if puede("usuarios"):
+            nuevo = st.toggle("Publicar solas las actas seguras", value=c["activa"], key="pub_activa")
+            if nuevo != c["activa"]:
+                almacen.guardar_config("publicar_seguras", "si" if nuevo else "no")
+                almacen.registrar(quien(), "Cambió la publicación automática", "activada" if nuevo else "apagada")
+                st.rerun()
+        else:
+            st.caption("Solo un Administrador puede cambiarla.")
+
+
+def revision_rapida(pend, sin_rev: list, nivel: dict):
+    """Acuerdos dudosos de todas las actas, uno tras otro: «Está bien» o «Cambiar tema»."""
+    validas = [a.id for a in pend.itertuples() if nivel[a.id][0] in ("duda", "ok")]
+    D = df_todos[df_todos.acta_id.isin(validas)]
+    if len(D):
+        D = D[~D.apply(lambda r: tz.no_requiere_revision(r.tema, r.subtema, r.titulo, sin_rev), axis=1)]
+        D = D[~((D.confianza == "alta") & (D.tema != tz.SIN_CLASIFICAR))]
+    saltados = st.session_state.setdefault("rr_saltados", [])
+    info_acta = pend.set_index("id")
+    orden = {i: n for n, i in enumerate(pend.id)}
+    D = D.assign(_o=D.acta_id.map(orden), _n=pd.to_numeric(D.numero, errors="coerce")).sort_values(["_o", "_n"])
+    quedan = D[~D.id.isin(saltados)]
+    otras = sum(1 for a in pend.itertuples() if nivel[a.id][0] in ("mal", "muestra"))
+    if otras:
+        st.caption(f"{plural(otras, 'acta con alertas o de muestra se revisa', 'actas con alertas o de muestra se revisan')} "
+                   "en el modo «Por acta».")
+    if quedan.empty:
+        if saltados and not D.empty:
+            st.info(f"Solo quedan los {len(D)} acuerdos que saltó.", icon=":material/skip_next:")
+            if st.button("Volver a verlos", key="rr_reset"):
+                st.session_state["rr_saltados"] = []
+                st.rerun()
+        else:
+            st.success("No quedan acuerdos dudosos. Las actas sin dudas ya se publicaron.", icon=":material/task_alt:")
+        return
+    r = quedan.iloc[0]
+    a = info_acta.loc[r.acta_id]
+    n_actas = quedan.acta_id.nunique()
+    st.progress(1 - len(quedan) / max(len(D) + st.session_state.get("rr_hechos", 0), 1),
+                text=f"Quedan {len(quedan)} acuerdos dudosos en {plural(n_actas, 'acta', 'actas')} · "
+                     f"revisó {st.session_state.get('rr_hechos', 0)} en esta sesión")
+    del_acta = int((D.acta_id == r.acta_id).sum())
+    with st.container(border=True, key="rr_tarjeta"):
+        st.markdown(f'<div class="rev-cab"><b>{esc(a.canton or "Sin cantón")} · {esc(a.sesion or "Sesión sin número")}'
+                    f'{" · " + esc(fecha_palabras(a.fecha)) if a.fecha else ""}</b>'
+                    f'<span>{plural(del_acta, "acuerdo dudoso", "acuerdos dudosos")} en esta acta'
+                    f'{_enlace_original(a)}</span></div>', unsafe_allow_html=True)
+        st.markdown(f"#### {esc(r.titulo)}", unsafe_allow_html=True)
+        st.markdown(f'<div class="rev-txt"><b>N.º {esc(r.numero or "s. n.")}</b> · {esc(str(r.texto or ""))}'
+                    f'{" · <i>" + esc(r.votacion) + "</i>" if r.votacion else ""}</div>', unsafe_allow_html=True)
+        actual = tz.SIN_CLASIFICAR if r.tema == tz.SIN_CLASIFICAR else (
+            f"{r.tema} > {r.subtema}" if r.subtema else r.tema)
+        st.markdown(f"La IA lo clasificó en: **{esc(actual.replace(' > ', ' › '))}**", unsafe_allow_html=True)
+        opciones_t = [t.etiqueta for t in terminos]
+        c1, c2 = st.columns([3, 1.2], vertical_alignment="bottom")
+        nuevo = c1.selectbox("Cambiar a otro tema", opciones_t, index=None, placeholder="Elegir otro tema…",
+                             key=f"rr_sel_{r.id}")
+        with st.container(key="rr_botones", horizontal=True, gap="small"):
+            bien = st.button("Está bien", icon=":material/check:", type="primary", key=f"rr_ok_{r.id}",
+                             disabled=r.tema == tz.SIN_CLASIFICAR,
+                             help="Sin clasificar: elija un tema" if r.tema == tz.SIN_CLASIFICAR else None)
+            cambiar = st.button("Guardar el tema elegido", icon=":material/edit:", key=f"rr_cam_{r.id}",
+                                disabled=not nuevo)
+            quitar = st.button("No es un acuerdo", icon=":material/block:", key=f"rr_q_{r.id}")
+            saltar = st.button("Saltar", icon=":material/skip_next:", key=f"rr_s_{r.id}", type="tertiary")
+    if saltar:
+        saltados.append(r.id)
+        st.rerun()
+    if bien or cambiar or quitar:
+        if bien:
+            almacen.confirmar_acuerdo(r.id)
+        elif cambiar:
+            t_n, _, s_n = nuevo.partition(" > ")
+            almacen.cambiar_tema(r.id, t_n, s_n)
+        else:
+            almacen.borrar_acuerdos([r.id], r.acta_id)
+        st.session_state["rr_hechos"] = st.session_state.get("rr_hechos", 0) + 1
+        resto = D[(D.acta_id == r.acta_id) & (D.id != r.id)]
+        if resto.empty:  # el acta ya no tiene dudas: se publica
+            almacen.aprobar_acta(r.acta_id, quien())
+            almacen.registrar(quien(), "Aprobó acta (revisión rápida)", f"{a.archivo} · {a.canton} · {a.fecha}")
+            st.toast(f"Acta de {a.canton} del {fecha_palabras(a.fecha)} publicada: ya no tenía dudas.",
+                     icon=":material/check_circle:")
+        st.rerun()
 
 
 def config_sin_revision():
@@ -3623,6 +3739,12 @@ def seccion_revision():
         st.toast(f"Se publicaron {n_vacias} acta(s) sin acuerdos o solo con acuerdos que no necesitan revisión.",
                  icon=":material/task_alt:")
         st.rerun()
+    n_pub, n_mue = cola.publicar_seguras(terminos)
+    if n_pub or n_mue:
+        st.toast(f"Se publicaron solas {plural(n_pub, 'acta segura', 'actas seguras')}"
+                 + (f" y se apartaron {n_mue} como muestra de control." if n_mue else "."), icon=":material/done_all:")
+        st.rerun()
+    config_publicacion()
     config_sin_revision()
     if PENDIENTES.empty:
         st.success("No hay actas pendientes de revisión.", icon=":material/task_alt:")
@@ -3645,7 +3767,7 @@ def seccion_revision():
     sel = st.session_state["rev_sel"]
     sin_rev = cola.temas_sin_revision(terminos)
     _D = df_todos[df_todos.acta_id.isin(pend.id)]
-    calcular_confianza_pendientes(_D, sin_rev)
+    estado_confianza()
     if len(_D):  # solo los que hay que revisar: ni de rutina, ni configurados, ni clasificados con seguridad
         _rev = _D[~_D.apply(lambda r: tz.no_requiere_revision(r.tema, r.subtema, r.titulo, sin_rev), axis=1)]
         _rev = _rev[~((_rev.get("confianza", "") == "alta") & (_rev.tema != tz.SIN_CLASIFICAR))]
@@ -3653,33 +3775,20 @@ def seccion_revision():
     else:
         n_acu = pd.Series(dtype=int)
 
-    # Seguridad de cada acta: segura (nada que revisar), con dudas o con problemas
-    publicadas = actas_todas[actas_todas.estado.fillna("publicada") == "publicada"]
-    ya_hay = set(zip(publicadas.canton, publicadas.fecha))
-    sin_conf = set(_D[_D.get("confianza", "") == ""].acta_id) if len(_D) and "confianza" in _D else set()
-
-    def seguridad(a):
-        problemas = []
-        if not a.canton or a.canton not in CANTONES:
-            problemas.append("revise el cantón")
-        if not a.fecha:
-            problemas.append("sin fecha")
-        if a.fecha and (a.canton, a.fecha) in ya_hay:
-            problemas.append("posible repetida")
-        if problemas:
-            return "mal", ", ".join(problemas).capitalize()
-        dudosos = int(n_acu.get(a.id, 0))
-        if dudosos:
-            return "duda", f"{plural(dudosos, 'acuerdo dudoso', 'acuerdos dudosos')}"
-        if a.id in sin_conf and int(a.n_acuerdos or 0):
-            return "duda", "Seguridad sin calcular"
-        return "ok", "Segura: nada que revisar"
-    nivel = {a.id: seguridad(a) for a in pend.itertuples()}
+    # Seguridad de cada acta: segura, con dudas, con problemas o muestra de control
+    nivel = cola.niveles(pend, df_todos, actas_todas, sin_rev)
+    modo = st.segmented_control("Modo de revisión", ["Por acta", "Rápida, acuerdo por acuerdo"], default="Por acta",
+                                key="rev_modo", label_visibility="collapsed") or "Por acta"
+    if modo.startswith("Rápida"):
+        revision_rapida(pend, sin_rev, nivel)
+        return
     seguras = [a for a in pend.itertuples() if nivel[a.id][0] == "ok"]
     if seguras and puede("usuarios"):
         with st.container(key="rev_seguras", horizontal=True, vertical_alignment="center"):
             st.markdown(f"🟢 **{plural(len(seguras), 'acta es segura', 'actas son seguras')}**: la IA no tiene dudas en "
-                        "ningún acuerdo y no hay alertas.")
+                        "ningún acuerdo y no hay alertas."
+                        + (" La publicación automática está apagada o en pausa." if not cola.config_publicacion()["activa"]
+                           or cola.config_publicacion()["pausa"] else ""))
             with st.popover(f"Aprobar las {len(seguras)} seguras" if len(seguras) > 1 else "Aprobar la segura",
                             icon=":material/done_all:", type="primary"):
                 st.write("Se publicarán estas actas:")
@@ -3706,7 +3815,7 @@ def seccion_revision():
             if mostradas >= tope and a.id != sel:
                 continue
             mostradas += 1
-            punto = {"ok": "🟢", "duda": "🟡", "mal": "🔴"}[n_v]
+            punto = PUNTO_NIVEL[n_v]
             etq = (f"**{a.canton or 'Sin cantón'}** · {a.sesion or 's. n.'}  \n"
                    f"{fecha_palabras(a.fecha) if a.fecha else 'sin fecha'}  \n{punto} {txt_v}")
             st.button(etq, key=f"revq_{a.id}" + ("_on" if a.id == sel else ""), on_click=_rev_elegir,
@@ -3736,11 +3845,30 @@ def seccion_revision():
                     (len(mismas) == 0, "No está repetida", "Posible acta repetida"),
                     (len(ac) > 0, f"{plural(len(ac), 'acuerdo', 'acuerdos')}", "No se detectaron acuerdos")]
         n_v, txt_v = nivel[a.id]
-        st.markdown(f'<div class="rev-seg {n_v}">{ {"ok": "🟢", "duda": "🟡", "mal": "🔴"}[n_v] } {esc(txt_v)}</div>',
-                    unsafe_allow_html=True)
+        es_muestra = n_v == "muestra"
+        st.markdown(f'<div class="rev-seg {n_v}">{PUNTO_NIVEL[n_v]} {esc(txt_v)}</div>', unsafe_allow_html=True)
+        if es_muestra:
+            st.info("La app apartó esta acta al azar entre las seguras, para comprobar que la IA está acertando. "
+                    "Revise **todos** sus acuerdos (ya se muestran abajo). Si corrige algo o la rechaza, la "
+                    "publicación automática se pausa hasta que usted la reanude.", icon=":material/search_check:")
         st.markdown('<div class="rev-chk">' + "".join(
             f'<span class="{"ok" if ok else "wa"}">{"✓" if ok else "!"} {esc(t_ok if ok else t_mal)}</span>'
             for ok, t_ok, t_mal in chequeos) + "</div>", unsafe_allow_html=True)
+        dup_pub = mismas[mismas.estado.fillna("publicada") == "publicada"]
+        if len(dup_pub):
+            with st.container(border=True, key="rev_repetida"):
+                st.markdown(f"**Ya hay {'un acta publicada' if len(dup_pub) == 1 else f'{len(dup_pub)} actas publicadas'} "
+                            f"de {esc(a.canton)} del {esc(fecha_palabras(a.fecha))}.** Compare y elija qué hacer al "
+                            "final de la página.", unsafe_allow_html=True)
+                filas = [f"- **Publicada:** {esc(d.archivo)} · {plural(int(d.n_acuerdos or 0), 'acuerdo', 'acuerdos')} · "
+                         f"subida por {esc(d.subido_por or '—')}{_enlace_original(d)}"
+                         for d in dup_pub.head(3).itertuples()]
+                if len(dup_pub) > 3:
+                    filas.append(f"- … y {len(dup_pub) - 3} más")
+                filas.append(f"- **Esta:** {esc(a.archivo)} · {plural(int(a.n_acuerdos or 0), 'acuerdo', 'acuerdos')} · "
+                             f"subida por {esc(a.subido_por or '—')}{_enlace_original(a)}")
+                st.markdown("\n".join(filas), unsafe_allow_html=True)
+            mismas = mismas[~mismas.id.isin(dup_pub.id)]
         if len(mismas):
             nombres_m = list(dict.fromkeys(mismas.archivo))
             st.warning(f"Ya {'existe otra acta' if len(mismas) == 1 else f'existen {len(mismas)} actas'} de "
@@ -3767,6 +3895,8 @@ def seccion_revision():
         rutina = ac[mask_sr] if len(ac) else ac
         ac = ac[~mask_sr] if len(ac) else ac
         # Acuerdos que la IA clasificó con seguridad: quedan plegados; solo se revisan los dudosos
+        if es_muestra:
+            st.session_state.setdefault(f"rev_todos_{a.id}", True)
         ver_todos = st.session_state.get(f"rev_todos_{a.id}", False)
         seguros = ac[(ac.get("confianza", "") == "alta") & (ac.tema != tz.SIN_CLASIFICAR)] if len(ac) else ac
         if len(seguros) and not ver_todos:
@@ -3805,12 +3935,26 @@ def seccion_revision():
             st.caption("Revise nombres, cargos y estados. Puede agregar o borrar filas.")
             asis_ed, asis_orig = editor_asistencia(a.id, f"rev_asis_{a.id}")
 
+        reemplazar = ambas = False
         with st.container(key="rev_acciones", horizontal=True, gap="small"):
-            rechazar = st.button("Rechazar y borrar", key=f"rec_{a.id}", icon=":material/delete:")
-            guardar = st.button("Guardar cambios", key=f"gua_{a.id}", icon=":material/save:")
-            aprobar = st.button("Aprobar y siguiente" if len(ids) > 1 else "Aprobar y publicar", key=f"apr_{a.id}",
-                                type="primary", icon=":material/check_circle:")
+            if len(dup_pub):
+                rechazar = st.button("Descartar esta", key=f"rec_{a.id}", icon=":material/delete:")
+                guardar = st.button("Guardar cambios", key=f"gua_{a.id}", icon=":material/save:")
+                with st.popover("Reemplazar la publicada", icon=":material/swap_horiz:"):
+                    st.write("Se borrará el acta publicada con sus acuerdos y quedará esta en su lugar.")
+                    reemplazar = st.button("Sí, reemplazar", type="primary", key=f"remp_{a.id}")
+                ambas = st.button("Publicar las dos", key=f"ambas_{a.id}", icon=":material/library_add:",
+                                  type="primary")
+                aprobar = False
+            else:
+                rechazar = st.button("Rechazar y borrar", key=f"rec_{a.id}", icon=":material/delete:")
+                guardar = st.button("Guardar cambios", key=f"gua_{a.id}", icon=":material/save:")
+                aprobar = st.button("Aprobar y siguiente" if len(ids) > 1 else "Aprobar y publicar",
+                                    key=f"apr_{a.id}", type="primary", icon=":material/check_circle:")
+        if reemplazar or ambas:
+            aprobar = True
         if aprobar or guardar:
+            n_cambios = 0
             quitar = [r.id for r in ac.itertuples() if st.session_state.get(f"rv_q_{r.id}")]
             for r in ac.itertuples():
                 if r.id in quitar:
@@ -3819,13 +3963,29 @@ def seccion_revision():
                 if nueva != clasif[r.id]:
                     t_n, _, s_n = nueva.partition(" > ")
                     almacen.cambiar_tema(r.id, t_n, s_n)
+                    n_cambios += 1
                 tit = (st.session_state.get(f"rv_t_{r.id}") or "").strip()
                 if tit and tit != r.titulo:
                     almacen.cambiar_titulo(r.id, tit)
+                    n_cambios += 1
             if quitar:
                 almacen.borrar_acuerdos(quitar, a.id)
             guardar_si_cambio(a.id, asis_ed, asis_orig)
             if aprobar:
+                if reemplazar:
+                    for d in dup_pub.itertuples():
+                        almacen.borrar_acta(d.id)
+                    almacen.registrar(quien(), "Reemplazó acta publicada",
+                                      f"{', '.join(dup_pub.archivo)} → {a.archivo} · {a.canton} · {a.fecha}")
+                elif ambas:
+                    almacen.registrar(quien(), "Publicó acta con la misma fecha que otra",
+                                      f"{a.archivo} · {a.canton} · {a.fecha}")
+                if es_muestra:
+                    n_err = n_cambios + len(quitar)
+                    cola.resultado_muestra(f"{a.canton} · {fecha_palabras(a.fecha)}", quien(), n_err > 0,
+                                           plural(n_err, "corrección", "correcciones") if n_err else "")
+                    if n_err:
+                        st.session_state["aviso_pausa"] = True
                 almacen.aprobar_acta(a.id, quien())
                 almacen.registrar(quien(), "Aprobó acta", f"{a.archivo} · {a.canton} · {len(ac) - len(quitar)} acuerdos")
                 resto_ids = [x for x in ids if x != a.id]
@@ -3838,10 +3998,13 @@ def seccion_revision():
         if rechazar:
             st.session_state[f"conf_rec_{a.id}"] = True
         if st.session_state.get(f"conf_rec_{a.id}"):
-            st.error("¿Seguro? Se borrarán el acta y todos sus acuerdos.")
+            st.error("¿Seguro? Se borrarán esta acta y todos sus acuerdos." if len(dup_pub) else
+                     "¿Seguro? Se borrarán el acta y todos sus acuerdos.")
             if st.button("Sí, borrar", key=f"si_rec_{a.id}"):
                 almacen.borrar_acta(a.id)
                 almacen.registrar(quien(), "Rechazó acta", f"{a.archivo} · {a.canton}")
+                if es_muestra:
+                    cola.resultado_muestra(f"{a.canton} · {fecha_palabras(a.fecha)}", quien(), True, "se rechazó")
                 st.session_state.pop(f"conf_rec_{a.id}", None)
                 st.rerun()
 

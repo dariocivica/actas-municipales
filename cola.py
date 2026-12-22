@@ -9,7 +9,9 @@ Cómo funciona, pensado para varias personas subiendo muchas actas:
 Nunca se guarda el PDF de forma permanente.
 """
 import hashlib
+import json
 import os
+import random
 import re
 import threading
 import time
@@ -535,6 +537,150 @@ def temas_sin_revision(terminos: list) -> list[str]:
     return v if v is not None else tz.sin_revision_por_defecto(terminos)
 
 
+# ------------------------------------------------------------------ Seguridad de las actas y publicación automática
+MUESTRA = 0.10  # de cada 10 actas seguras, 1 se aparta al azar para revisarla completa
+_pub_candado = threading.Lock()
+
+
+def _no_requiere(D, sin_rev):
+    import tesauro as tz
+    if D.empty:
+        return D.assign(_nr=False)["_nr"]
+    return D.apply(lambda r: tz.no_requiere_revision(r.tema, r.subtema, r.titulo, sin_rev), axis=1)
+
+
+def niveles(pend, D, actas_todas, sin_rev: list) -> dict:
+    """{acta_id: (nivel, texto)}. nivel: 'ok' (segura), 'duda', 'mal' (problemas) o 'muestra' (control)."""
+    import tesauro as tz
+    from cantones import CANTONES
+    pub = actas_todas[actas_todas.estado.fillna("publicada") == "publicada"]
+    ya_hay = set(zip(pub.canton, pub.fecha))
+    D = D[D.acta_id.isin(pend.id)] if len(D) else D
+    if len(D):
+        R = D[~_no_requiere(D, sin_rev)]
+        conf = R["confianza"] if "confianza" in R else ""
+        dud = R[(conf == "baja") | (R.tema == tz.SIN_CLASIFICAR)].groupby("acta_id").size()
+        sin_calc = R[(conf == "") & (R.tema != tz.SIN_CLASIFICAR)].groupby("acta_id").size()
+    else:
+        dud = sin_calc = {}
+    salida = {}
+    for a in pend.itertuples():
+        problemas = []
+        if not a.canton or a.canton not in CANTONES:
+            problemas.append("revise el cantón")
+        if not a.fecha:
+            problemas.append("sin fecha")
+        if a.fecha and (a.canton, a.fecha) in ya_hay:
+            problemas.append("posible repetida")
+        n_d, n_s = int(dud.get(a.id, 0)), int(sin_calc.get(a.id, 0))
+        if problemas:
+            salida[a.id] = ("mal", ", ".join(problemas).capitalize())
+        elif int(getattr(a, "muestra", 0) or 0) == 1:
+            salida[a.id] = ("muestra", "Muestra de control: revísela completa")
+        elif n_d:
+            salida[a.id] = ("duda", f"{n_d} acuerdo dudoso" if n_d == 1 else f"{n_d} acuerdos dudosos")
+        elif n_s:
+            salida[a.id] = ("duda", "Calculando la seguridad…")
+        else:
+            salida[a.id] = ("ok", "Segura: nada que revisar")
+    return salida
+
+
+def config_publicacion() -> dict:
+    """{'activa': bool, 'pausa': dict|None, 'ok': n, 'error': n}"""
+    try:
+        pausa = json.loads(almacen.leer_config("publicar_seguras_pausa") or "null")
+    except ValueError:
+        pausa = None
+    try:
+        stats = json.loads(almacen.leer_config("muestras_control") or "{}")
+    except ValueError:
+        stats = {}
+    return dict(activa=(almacen.leer_config("publicar_seguras") or "si") == "si", pausa=pausa,
+                ok=int(stats.get("ok", 0)), error=int(stats.get("error", 0)))
+
+
+def resultado_muestra(acta: str, quien: str, con_error: bool, detalle: str = "") -> None:
+    """Se revisó una muestra de control. Si tenía errores, se pausa la publicación automática."""
+    c = config_publicacion()
+    stats = dict(ok=c["ok"] + (0 if con_error else 1), error=c["error"] + (1 if con_error else 0))
+    almacen.guardar_config("muestras_control", json.dumps(stats))
+    if con_error:
+        almacen.guardar_config("publicar_seguras_pausa", json.dumps(
+            dict(acta=acta, quien=quien, detalle=detalle,
+             cuando=time.strftime("%d/%m/%Y", time.gmtime(time.time() - 6 * 3600))), ensure_ascii=False))
+        almacen.registrar(quien, "Pausó la publicación automática", f"Muestra con errores: {acta} · {detalle}")
+    else:
+        almacen.registrar(quien, "Muestra de control correcta", acta)
+
+
+def publicar_seguras(terminos: list) -> tuple[int, int]:
+    """Publica solas las actas seguras (si está activado y no está en pausa). De cada 10, aparta 1 al azar como
+    muestra de control. Devuelve (publicadas, apartadas)."""
+    c = config_publicacion()
+    if not c["activa"] or c["pausa"]:
+        return 0, 0
+    if not _pub_candado.acquire(blocking=False):
+        return 0, 0
+    try:
+        actas = almacen.actas_df()
+        pend = actas[actas.estado == "borrador"]
+        if pend.empty:
+            return 0, 0
+        niv = niveles(pend, almacen.acuerdos_df(), actas, temas_sin_revision(terminos))
+        publicadas = apartadas = 0
+        for a in pend.itertuples():
+            if niv[a.id][0] != "ok":
+                continue
+            if random.random() < MUESTRA:
+                almacen.marcar_muestra(a.id, 1)
+                apartadas += 1
+                continue
+            almacen.aprobar_acta(a.id, "automático (segura)")
+            almacen.registrar("automático", "Publicó acta segura", f"{a.archivo} · {a.canton} · {a.fecha}")
+            publicadas += 1
+        return publicadas, apartadas
+    finally:
+        _pub_candado.release()
+
+
+def confianza_pendiente(terminos: list):
+    """Acuerdos de actas pendientes que todavía no tienen la seguridad de la IA."""
+    actas = almacen.actas_df()
+    pend = actas[actas.estado == "borrador"]
+    D = almacen.acuerdos_df()
+    D = D[D.acta_id.isin(pend.id) & (D.confianza == "") & ~D.manual.astype(bool)] if len(D) else D
+    if D.empty:
+        return D
+    return D[~_no_requiere(D, temas_sin_revision(terminos))]
+
+
+def _calcular_confianza(terminos: list) -> None:
+    """En segundo plano: calcula la seguridad de los acuerdos pendientes que no la tienen, de 500 en 500."""
+    for _ in range(40):
+        falta = confianza_pendiente(terminos)
+        if falta.empty or ESTADO.get("sin_cuota"):
+            break
+        tanda = falta.sort_values(["acta_id", "numero"]).head(500)
+        ESTADO["confianza"] = dict(faltan=len(falta), tanda=len(tanda))
+        try:
+            res = extractor.evaluar_confianza(
+                [dict(id=r.id, titulo=r.titulo, texto=r.texto, tema=r.tema, subtema=r.subtema)
+                 for r in tanda.itertuples()], terminos, guardar=almacen.guardar_confianza)
+        except Exception as e:
+            ESTADO["ultimo_error"] = f"Seguridad: {e}"
+            break
+        if res.pop("__sin_cuota__", None):
+            ESTADO["sin_cuota"] = True
+        if res:
+            almacen.registrar("automático", "Calculó la seguridad de acuerdos pendientes",
+                              f"{len(res)} acuerdos · {sum(1 for v in res.values() if v == 'alta')} seguros")
+        publicar_seguras(terminos)
+        if not res:
+            break
+    ESTADO["confianza"] = None
+
+
 def _trabajar(terminos: list) -> None:
     with _candado:
         _PERMITIDOS["lista"] = anios_permitidos()
@@ -564,6 +710,14 @@ def _trabajar(terminos: list) -> None:
                                "No se pudo leer todavía (la IA estaba ocupada o hubo un error). Quedó en la cola "
                                "de lectura y se reintentará automáticamente.")
                 break
+        try:
+            publicar_seguras(terminos)
+            if not ESTADO["sin_cuota"]:
+                _calcular_confianza(terminos)
+            if ESTADO["sin_cuota"]:
+                ESTADO["pausa_hasta"] = time.time() + PAUSA_SIN_CUOTA
+        except Exception as e:
+            ESTADO["ultimo_error"] = f"Publicación automática: {e}"
         for lote in ESTADO["lotes"].values():
             lote["activo"] = False
 
@@ -589,10 +743,16 @@ def iniciar(terminos: list, forzar: bool = False) -> bool:
     try:
         hay_temp = not almacen.temporales_df().empty
         hay_cola = bool(almacen.cola_siguientes(1))
+        hay_conf = not confianza_pendiente(terminos).empty
     except Exception:
         return False
     sin_cuota = (ahora < ESTADO["pausa_hasta"] or ia.cuota_agotada_hoy()) and not forzar
-    if not hay_temp and (not hay_cola or sin_cuota):
+    if not hay_temp and (not (hay_cola or hay_conf) or sin_cuota):
+        if not hay_temp and not hay_cola:
+            try:  # aunque no haya nada que leer, las actas seguras pendientes se publican
+                publicar_seguras(terminos)
+            except Exception:
+                pass
         return False
     if forzar:
         ESTADO["pausa_hasta"] = 0.0
