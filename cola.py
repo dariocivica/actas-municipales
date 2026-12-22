@@ -33,6 +33,37 @@ ESTADO = {"lotes": {}, "hilo": None, "ultima_revision": 0.0, "pausa_hasta": 0.0,
 RESULTADOS = []  # [{momento, archivo, quien, tipo, mensaje}] lo más reciente al final (máximo 300)
 
 
+ANIOS_POR_DEFECTO = [2024, 2025, 2026]
+
+
+def anios_permitidos() -> list[int]:
+    """Años de las actas que se cargan (se configuran en Administrar → Cargar actas)."""
+    try:
+        import json
+        v = json.loads(almacen.leer_config("anios_cargar") or "null")
+        return sorted(int(x) for x in v) if v else ANIOS_POR_DEFECTO
+    except Exception:
+        return ANIOS_POR_DEFECTO
+
+
+_RE_ANIO = re.compile(r"(?<!\d)(19[89]\d|20[0-4]\d)(?!\d)")
+
+
+def anio_en(texto: str):
+    """Año que aparece en un nombre o enlace (el más reciente, si hay varios). None si no hay."""
+    anios = [int(x) for x in _RE_ANIO.findall(texto or "")]
+    return max(anios) if anios else None
+
+
+def anio_fuera_de_rango(texto: str, permitidos: list[int]):
+    """Revisa el encabezado del acta: si menciona años y ninguno es de los permitidos, devuelve el año encontrado.
+    Si aparece algún año permitido o no aparece ninguno, devuelve None (se lee normalmente)."""
+    anios = [int(x) for x in _RE_ANIO.findall((texto or "")[:4000])]
+    if not anios or any(a in permitidos for a in anios):
+        return None
+    return max(set(anios), key=anios.count)
+
+
 def _resultado(archivo: str, quien: str, tipo: str, mensaje: str) -> None:
     with _mutex:
         RESULTADOS.append({"momento": time.time(), "archivo": archivo, "quien": quien, "tipo": tipo,
@@ -62,7 +93,8 @@ def guardar_al_subir(archivos: list, enlaces: list, canton_dado: str, quien: str
     """Guarda cada acta en la cola (o en temporales) en el momento. Devuelve cuántas quedaron de cada forma."""
     avance = avance or (lambda i, n, nombre: None)
     total = len(archivos) + len(enlaces)
-    cuenta = {"cola": 0, "temporal": 0, "repetidas": 0, "errores": 0}
+    cuenta = {"cola": 0, "temporal": 0, "repetidas": 0, "errores": 0, "fuera": 0}
+    permitidos = anios_permitidos()
     nombres = []
     try:
         en_cola = set(almacen.cola_df().huella)
@@ -93,6 +125,13 @@ def guardar_al_subir(archivos: list, enlaces: list, canton_dado: str, quien: str
             _resultado(nombre, quien, "error", f"No se pudo abrir el archivo: {e}")
             almacen.registrar(quien, "Error al leer acta", f"{nombre} · {str(e)[:200]}")
             cuenta["errores"] += 1
+            continue
+        fuera = anio_fuera_de_rango(texto, permitidos) if texto else None
+        if fuera:
+            _resultado(nombre, quien, "aviso", f"Es un acta de {fuera}: solo se cargan actas de "
+                                               f"{', '.join(map(str, permitidos))}. No se procesó.")
+            almacen.registrar(quien, "Descartó acta por año", f"{nombre} · {fuera}")
+            cuenta["fuera"] += 1
             continue
         if texto is not None and len("".join(texto.split())) >= 200:
             almacen.encolar(nombre, texto, canton_dado, huella, quien, publicar)
@@ -154,8 +193,21 @@ def _enlace_directo(url: str) -> str:
     return url
 
 
-def descargar(url: str) -> tuple[str, bytes]:
-    """Descarga el acta de un enlace. Devuelve (nombre del archivo, contenido). Lanza ValueError si no se puede."""
+def _nombre_y_tipo(datos: bytes, nombre: str, tipo: str):
+    """Reconoce el tipo de archivo por su contenido. Devuelve el nombre con la extensión correcta, o None."""
+    base = re.sub(r"\.(pdf|docx?|txt|php|aspx?|html?)$", "", nombre or "acta", flags=re.I) or "acta"
+    if datos[:4] == b"%PDF":
+        return base + ".pdf"
+    if datos[:2] == b"PK" and (b"word/" in datos[:4000] or "word" in tipo or nombre.lower().endswith(".docx")):
+        return base + ".docx"
+    if datos[:4] == b"\xd0\xcf\x11\xe0":  # Word viejo (.doc)
+        return base + ".doc"
+    if "text/plain" in tipo:
+        return base + ".txt"
+    return None
+
+
+def _pedir(url: str):
     try:
         r = requests.get(_enlace_directo(url), timeout=90, stream=True, allow_redirects=True,
                          headers={"User-Agent": "Mozilla/5.0 (compatible; CivicaActas/1.0; +https://civicacr.com)"})
@@ -163,25 +215,41 @@ def descargar(url: str) -> tuple[str, bytes]:
         raise ValueError(f"No se pudo abrir el enlace ({e.__class__.__name__}). Revise que la página esté en línea.")
     if r.status_code >= 400:
         raise ValueError(f"La página respondió con error {r.status_code}. Revise el enlace.")
-    tipo = r.headers.get("Content-Type", "").lower()
-    disp = r.headers.get("Content-Disposition", "")
-    m = re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";]+)', disp, re.I)
-    nombre = unquote(m.group(1)) if m else unquote(urlparse(r.url).path.rsplit("/", 1)[-1]) or "acta"
     datos = bytearray()
     for trozo in r.iter_content(1024 * 256):
         datos += trozo
         if len(datos) > MAX_DESCARGA:
             raise ValueError("El archivo pesa más de 60 MB.")
-    datos = bytes(datos)
-    if datos[:4] == b"%PDF":
-        return (nombre if nombre.lower().endswith(".pdf") else nombre + ".pdf"), datos
-    if datos[:2] == b"PK" and ("word" in tipo or nombre.lower().endswith(".docx")):
-        return (nombre if nombre.lower().endswith(".docx") else nombre + ".docx"), datos
-    if "text/plain" in tipo:
-        return (nombre if nombre.lower().endswith(".txt") else nombre + ".txt"), datos
+    return r, bytes(datos)
+
+
+def descargar(url: str, _profundidad: int = 0) -> tuple[str, bytes]:
+    """Descarga el acta de un enlace. Si el enlace abre una página (la «ficha» del acta), busca en ella el archivo
+    y lo descarga. Devuelve (nombre del archivo, contenido). Lanza ValueError si no se puede."""
+    r, datos = _pedir(url)
+    tipo = r.headers.get("Content-Type", "").lower()
+    disp = r.headers.get("Content-Disposition", "")
+    m = re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";]+)', disp, re.I)
+    nombre = unquote(m.group(1)) if m else unquote(urlparse(r.url).path.rsplit("/", 1)[-1]) or "acta"
+    final = _nombre_y_tipo(datos, nombre, tipo)
+    if final:
+        return final, datos
+    if ("html" in tipo or datos.lstrip()[:1] == b"<") and _profundidad == 0:
+        # Es una página: se buscan en ella los archivos del acta y se toma el que más parece un acta
+        enlaces = _archivos_en_html(datos, r.url, tipo)
+        if not enlaces:
+            raise ValueError("El enlace abre una página web y en ella no se encontró el archivo del acta. Abra el "
+                             "enlace en su navegador y copie el enlace del PDF o Word.")
+        enlaces.sort(key=lambda x: (not x["parece_acta"], x["tipo"] == "Enlace"))
+        errores = []
+        for x in enlaces[:3]:
+            try:
+                return descargar(x["url"], _profundidad + 1)
+            except ValueError as e:
+                errores.append(str(e))
+        raise ValueError("En la página del enlace había archivos, pero no se pudieron descargar: " + errores[0])
     if "html" in tipo or datos.lstrip()[:1] == b"<":
-        raise ValueError("El enlace abre una página web, no el archivo del acta. Abra el acta en su navegador y "
-                         "copie el enlace del PDF (el que termina en .pdf o descarga el archivo).")
+        raise ValueError("El enlace abre una página web, no el archivo del acta.")
     raise ValueError("El enlace no lleva a un PDF, Word ni texto.")
 
 
@@ -206,35 +274,63 @@ class _Enlaces(__import__("html.parser").parser.HTMLParser):
             self._actual = None
 
 
-_ES_ARCHIVO = re.compile(r"\.(pdf|docx)(\?|#|$)|drive\.google\.com/(file/d/|open\?id=|uc\?)|dropbox\.com/.+\.(pdf|docx)", re.I)
+_ES_ARCHIVO = re.compile(r"\.(pdf|docx?)(\?|#|$)|drive\.google\.com/(file/d/|open\?id=|uc\?)|"
+                         r"dropbox\.com/.+\.(pdf|docx?)", re.I)
+_PARECE_DESCARGA = re.compile(r"descarg|download|archivo|attachment|getfile|file\.php|documento|ver_?acta|"
+                              r"[?&](id|file|doc|archivo)=", re.I)
+_REDES = re.compile(r"facebook\.com|twitter\.com|x\.com/|instagram\.com|youtube\.com|whatsapp|wa\.me|"
+                    r"linkedin\.com|tiktok\.com|maps\.google", re.I)
 _PARECE_ACTA = re.compile(r"acta|sesi[oó]n|ordinaria|extraordinaria", re.I)
 _NO_ES_ACTA = re.compile(r"agenda|orden del d[ií]a|informe|moci[oó]n|presupuesto|reglamento|licitaci|cartel|"
                          r"convocatoria|edicto|formulario", re.I)
 
 
-def buscar_actas_en_pagina(url_pagina: str) -> list[dict]:
-    """Visita la página donde la municipalidad publica sus actas y devuelve los enlaces a PDF o Word que tiene:
-    [{url, nombre, ya_cargada, parece_acta}]. Lanza ValueError si no se puede leer la página."""
+def _archivos_en_html(contenido: bytes, base: str, tipo_http: str = "") -> list[dict]:
+    """Enlaces de una página que llevan (o pueden llevar) a un acta: PDF, Word, Drive, Dropbox o enlaces de
+    descarga sin extensión cuyo texto parece de un acta."""
     from urllib.parse import urljoin
     try:
-        r = requests.get(url_pagina, timeout=40, allow_redirects=True,
-                         headers={"User-Agent": "Mozilla/5.0 (compatible; CivicaActas/1.0; +https://civicacr.com)"})
-    except requests.RequestException as e:
-        raise ValueError(f"No se pudo abrir la página ({e.__class__.__name__}). Revise que esté en línea.")
-    if r.status_code >= 400:
-        raise ValueError(f"La página respondió con error {r.status_code}. Revise el enlace.")
-    tipo = r.headers.get("Content-Type", "").lower()
-    if r.content[:4] == b"%PDF" or "pdf" in tipo:
-        raise ValueError("Ese enlace es directamente un acta (un PDF). Use la opción «Pegar enlaces».")
-    p = _Enlaces()
-    try:
-        html = r.content.decode("utf-8")
+        html = contenido.decode("utf-8")
     except UnicodeDecodeError:
-        html = r.content.decode(r.encoding or "latin-1", errors="replace")
+        html = contenido.decode("latin-1", errors="replace")
+    p = _Enlaces()
     try:
         p.feed(html)
     except Exception:
-        raise ValueError("No se pudo leer el contenido de la página.")
+        return []
+    vistos, salida = set(), []
+    base_sin = base.split("#")[0]
+    for href, texto in p.enlaces:
+        if not href or href.strip().startswith(("mailto:", "javascript:", "#", "tel:")):
+            continue
+        completo = urljoin(base, href.strip()).split("#")[0]
+        if completo in vistos or completo == base_sin or _REDES.search(completo):
+            continue
+        archivo = unquote(urlparse(completo).path.rsplit("/", 1)[-1])
+        junto = f"{texto} {archivo}"
+        parece = bool(_PARECE_ACTA.search(junto)) and not _NO_ES_ACTA.search(junto)
+        if _ES_ARCHIVO.search(completo):
+            ext = re.search(r"\.(pdf|docx?)", completo, re.I)
+            tipo = ("PDF" if ext and ext.group(1).lower() == "pdf" else "Word") if ext else "Archivo en la nube"
+        elif parece or (_PARECE_DESCARGA.search(completo) and _PARECE_ACTA.search(junto)):
+            tipo = "Enlace"
+        else:
+            continue
+        vistos.add(completo)
+        nombre = texto if len(texto) >= 4 and texto.lower() not in ("descargar", "ver", "aquí", "aqui", "pdf",
+                                                                      "ver más", "ver mas", "leer más") else archivo
+        salida.append({"url": completo, "nombre": nombre or completo, "tipo": tipo, "parece_acta": parece})
+    return salida
+
+
+def buscar_actas_en_pagina(url_pagina: str) -> list[dict]:
+    """Visita la página donde la municipalidad publica sus actas y devuelve los enlaces que llevan a actas
+    (PDF, Word o enlaces a la página de cada acta): [{url, nombre, tipo, ya_cargada, parece_acta}]."""
+    r, datos = _pedir(url_pagina)
+    tipo = r.headers.get("Content-Type", "").lower()
+    if _nombre_y_tipo(datos, "acta", tipo):
+        raise ValueError("Ese enlace es directamente un acta (un archivo). Use la opción «Pegar enlaces».")
+    lista = _archivos_en_html(datos, r.url, tipo)
     try:
         cargadas = set(almacen.actas_df().get("url", pd_vacio()).fillna(""))
     except Exception:
@@ -243,22 +339,10 @@ def buscar_actas_en_pagina(url_pagina: str) -> list[dict]:
         en_proceso = set(almacen.cola_df().get("url", pd_vacio()).fillna("")) | set(almacen.temporales_df().url)
     except Exception:
         en_proceso = set()
-    vistos, salida = set(), []
-    for href, texto in p.enlaces:
-        if not href or href.startswith(("mailto:", "javascript:", "#")):
-            continue
-        completo = urljoin(r.url, href.strip())
-        if completo in vistos or not _ES_ARCHIVO.search(completo):
-            continue
-        vistos.add(completo)
-        archivo = unquote(urlparse(completo).path.rsplit("/", 1)[-1])
-        nombre = texto if len(texto) >= 4 and texto.lower() not in ("descargar", "ver", "aquí", "aqui", "pdf") \
-            else archivo
-        junto = f"{texto} {archivo}"
-        salida.append({"url": completo, "nombre": nombre or completo,
-                       "ya_cargada": completo in cargadas or completo in en_proceso,
-                       "parece_acta": bool(_PARECE_ACTA.search(junto)) and not _NO_ES_ACTA.search(junto)})
-    return salida
+    for x in lista:
+        x["ya_cargada"] = x["url"] in cargadas or x["url"] in en_proceso
+        x["anio"] = anio_en(f"{x['nombre']} {unquote(x['url'])}")
+    return lista
 
 
 def pd_vacio():
@@ -308,6 +392,13 @@ def _preparar_temporales() -> None:
                 almacen.quitar_temporal(fila.id)
                 continue
             texto = extractor.extraer_texto(nombre_arch, datos)
+            fuera = anio_fuera_de_rango(texto, _PERMITIDOS["lista"])
+            if fuera:
+                _resultado(mostrar, quien, "aviso", f"Es un acta de {fuera}: solo se cargan actas de "
+                                                    f"{', '.join(map(str, _PERMITIDOS['lista']))}. No se procesó.")
+                almacen.registrar(quien, "Descartó acta por año", f"{mostrar} · {fuera}")
+                almacen.quitar_temporal(fila.id)
+                continue
             if len("".join(texto.split())) < 200:
                 _resultado(mostrar, quien, "error", "No se encontró texto en el archivo.")
                 almacen.registrar(quien, "Error al leer acta", f"{mostrar} · sin texto")
@@ -383,6 +474,13 @@ def _leer_uno(item: dict, terminos: list, alto: threading.Event) -> bool:
         with _mutex:
             if nombre in ESTADO["leyendo"]:
                 ESTADO["leyendo"].remove(nombre)
+    anio_res = int(str(res.get("fecha") or "")[:4]) if re.match(r"\d{4}", str(res.get("fecha") or "")) else None
+    if anio_res and anio_res not in _PERMITIDOS["lista"]:
+        almacen.quitar_de_cola(item["id"])
+        almacen.registrar(quien or "cola", "Descartó acta por año", f"{nombre} · {anio_res}")
+        _resultado(mostrar, quien, "aviso", f"La IA encontró que es un acta de {anio_res}: solo se cargan actas de "
+                                            f"{', '.join(map(str, _PERMITIDOS['lista']))}. No se guardó.")
+        return True
     sin_acuerdos = len(res["acuerdos"]) == 0  # un acta sin acuerdos no necesita revisión: se publica directo
     publicar = bool(item["publicar"]) or sin_acuerdos
     estado = "publicada" if publicar else "borrador"
@@ -417,8 +515,12 @@ def _leer_cola(terminos: list) -> None:
             break
 
 
+_PERMITIDOS = {"lista": ANIOS_POR_DEFECTO}
+
+
 def _trabajar(terminos: list) -> None:
     with _candado:
+        _PERMITIDOS["lista"] = anios_permitidos()
         ESTADO["sin_cuota"] = False
         for _vuelta in range(20):  # mientras sigan llegando actas nuevas, se siguen procesando
             _preparar_temporales()

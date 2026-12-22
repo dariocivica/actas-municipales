@@ -95,6 +95,33 @@ def texto_docx(datos: bytes) -> str:
     return "\n".join(lineas)
 
 
+def texto_doc(datos: bytes) -> str:
+    """Texto de un Word viejo (.doc). Usa «antiword» si está instalado; si no, rescata el texto del archivo."""
+    import shutil
+    import subprocess
+    import tempfile
+    if shutil.which("antiword"):
+        with tempfile.NamedTemporaryFile(suffix=".doc") as tmp:
+            tmp.write(datos)
+            tmp.flush()
+            try:
+                r = subprocess.run(["antiword", "-w", "0", tmp.name], capture_output=True, timeout=60)
+                t = r.stdout.decode("utf-8", errors="replace")
+                if len(t.strip()) > 100:
+                    return t
+            except Exception:
+                pass
+    # Respaldo: los .doc guardan el texto en UTF-16 o en Latin-1; se rescatan los tramos legibles
+    patron = re.compile(r"[\wÁÉÍÓÚÜÑáéíóúüñ¿¡.,;:()\-–\"'%°/#\s]{25,}")
+    candidatos = []
+    for cod in ("utf-16-le", "cp1252"):
+        texto = datos.decode(cod, errors="ignore")
+        tramos = [m.group(0).strip() for m in patron.finditer(texto)]
+        tramos = [t for t in tramos if sum(ch.isalpha() for ch in t) > len(t) * 0.55]
+        candidatos.append("\n".join(tramos))
+    return max(candidatos, key=len)
+
+
 def texto_rapido(nombre: str, datos: bytes):
     """Texto del archivo si se puede sacar al instante (PDF con texto, Word o .txt). None si es un escaneo."""
     ext = Path(nombre).suffix.lower()
@@ -109,6 +136,8 @@ def texto_rapido(nombre: str, datos: bytes):
         return "\n\n".join(textos)
     if ext == ".docx":
         return texto_docx(datos)
+    if ext == ".doc":
+        return texto_doc(datos)
     return datos.decode("utf-8", errors="replace")
 
 
@@ -118,6 +147,8 @@ def extraer_texto(nombre: str, datos: bytes, avance=None) -> str:
         return texto_pdf(datos, avance)
     if ext == ".docx":
         return texto_docx(datos)
+    if ext == ".doc":
+        return texto_doc(datos)
     return datos.decode("utf-8", errors="replace")
 
 

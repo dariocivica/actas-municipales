@@ -2957,13 +2957,26 @@ def seccion_cargar():
     if not terminos:
         st.warning("Primero guarde su tesauro en la pestaña **Tesauro**.")
     canton_dado = st.selectbox("Cantón de estas actas", ["(detectar automáticamente)"] + CANTONES)
+    permitidos = cola.anios_permitidos()
+    with st.expander(f"Años que se cargan: {', '.join(map(str, permitidos))}", icon=":material/date_range:"):
+        st.caption("Las actas de otros años se descartan: antes de leerlas, si el encabezado lo dice claramente, "
+                   "o después de leerlas, según la fecha que encuentre la IA.")
+        if puede("usuarios"):
+            hoy_a = _time_mod.localtime().tm_year
+            elegidos = st.multiselect("Años", list(range(2015, hoy_a + 2)), default=permitidos, key="anios_cargar_sel")
+            if elegidos and sorted(elegidos) != permitidos and st.button("Guardar años", key="anios_guardar"):
+                almacen.guardar_config("anios_cargar", json.dumps(sorted(elegidos)))
+                almacen.registrar(quien(), "Cambió los años que se cargan", ", ".join(map(str, sorted(elegidos))))
+                st.rerun()
+        else:
+            st.caption("Solo un Administrador puede cambiarlos.")
     modo = st.segmented_control("¿Cómo quiere cargar las actas?",
                                 ["Subir archivos", "Pegar enlaces", "Desde la página de actas"],
                                 default="Subir archivos", key="modo_carga") or "Subir archivos"
     archivos, enlaces = [], []
     if modo == "Subir archivos":
         # La clave cambia después de cada proceso: así los archivos subidos se descartan de la memoria
-        archivos = st.file_uploader("Actas", type=["pdf", "docx", "txt"], accept_multiple_files=True,
+        archivos = st.file_uploader("Actas", type=["pdf", "docx", "doc", "txt"], accept_multiple_files=True,
                                     key=f"subida_{st.session_state.get('subida_n', 0)}")
     elif modo == "Desde la página de actas":
         enlaces = desde_pagina_de_actas("" if canton_dado.startswith("(") else canton_dado)
@@ -3014,6 +3027,7 @@ def seccion_cargar():
             f"**{guardadas} de {len(archivos) + len(enlaces)} actas quedaron guardadas en la cola.** Ya no se pierden "
             "aunque cierre la página o se acabe la cuota de la IA."
             + (f" {cuenta['repetidas']} ya estaban cargadas." if cuenta["repetidas"] else "")
+            + (f" {cuenta['fuera']} eran de otros años y no se procesaron." if cuenta.get("fuera") else "")
             + (f" {cuenta['errores']} no se pudieron abrir (vea el detalle abajo)." if cuenta["errores"] else ""))
         st.session_state.subida_n = st.session_state.get("subida_n", 0) + 1
         st.session_state["carga_desde"] = _time_mod.time() - 5
@@ -3039,7 +3053,8 @@ def lectura_del_equipo():
         env = env.assign(n=env.detalle.str.extract(r"(\d+)")[0].fillna(0).astype(int))
         leidas = b[b.accion == "Cargó acta"].groupby("usuario").size()
         errores = b[b.accion == "Error al leer acta"].groupby("usuario").size()
-        repetidas = b[b.accion.isin(["Intentó cargar un acta repetida", "Agregó asistencia a un acta"])] \
+        repetidas = b[b.accion.isin(["Intentó cargar un acta repetida", "Agregó asistencia a un acta",
+                                     "Descartó acta por año"])] \
             .groupby("usuario").size()
         enviadas = env.groupby("usuario").n.sum()
         try:
@@ -3084,7 +3099,7 @@ def lectura_del_equipo():
                           f"<td>{n_r or '—'}</td><td>{n_x or '—'}</td><td>{curso or ('' if alerta else '—')}{alerta}</td></tr>")
             if filas:
                 st.markdown(f'<div class="mc le"><table><tr><th>Persona</th><th>Subidas</th><th>Leídas</th>'
-                            f'<th>Repetidas</th><th>Con error</th><th>Estado</th></tr>{filas}</table></div>',
+                            f'<th>Repetidas u otro año</th><th>Con error</th><th>Estado</th></tr>{filas}</table></div>',
                             unsafe_allow_html=True)
             if "sin terminar" in filas:
                 st.caption("«Sin terminar» son actas que se subieron pero no se leyeron ni quedaron en la cola: "
@@ -3150,22 +3165,33 @@ def desde_pagina_de_actas(canton: str) -> list:
                    "buscador, en otra página interna o dentro de Facebook. Pruebe con la página que muestra la lista "
                    "de actas, o use «Pegar enlaces».", icon=":material/search_off:")
         return []
+    permitidos = cola.anios_permitidos()
     nuevas = [x for x in lista if not x["ya_cargada"]]
     hay_marcas = any(x["parece_acta"] for x in nuevas)
+    otros_anios = [x for x in nuevas if x.get("anio") and x["anio"] not in permitidos]
     st.markdown(f"Se encontraron **{len(lista)}** documentos: **{len(nuevas)}** nuevos y "
                 f"**{len(lista) - len(nuevas)}** ya cargados o en proceso.")
-    solo_nuevas = st.toggle("Mostrar solo los nuevos", value=True, key="pag_solo_nuevas")
-    vista = [x for x in lista if not (solo_nuevas and x["ya_cargada"])]
+    t1, t2 = st.columns(2)
+    solo_nuevas = t1.toggle("Mostrar solo los nuevos", value=True, key="pag_solo_nuevas")
+    solo_anios = t2.toggle(f"Solo de {', '.join(map(str, permitidos))}", value=True, key="pag_solo_anios",
+                           help=f"Hay {len(otros_anios)} documento(s) nuevos de otros años." if otros_anios else None)
+    vista = [x for x in lista if not (solo_nuevas and x["ya_cargada"])
+             and not (solo_anios and x.get("anio") and x["anio"] not in permitidos)]
     if not vista:
         st.success("Todas las actas de esta página ya están cargadas.", icon=":material/task_alt:")
         return []
-    tabla = pd.DataFrame([{"Cargar": (not x["ya_cargada"]) and (x["parece_acta"] or not hay_marcas),
-                           "Documento": x["nombre"], "Estado": "Ya cargada" if x["ya_cargada"] else "Nueva",
-                           "Enlace": x["url"]} for x in vista])
-    st.caption("Desmarque lo que no sea un acta (agendas, informes, mociones). Vienen marcados los que parecen actas.")
+    tabla = pd.DataFrame([{"Cargar": (not x["ya_cargada"]) and (x["parece_acta"] or not hay_marcas)
+                                     and (not x.get("anio") or x["anio"] in permitidos),
+                           "Documento": x["nombre"], "Año": str(x["anio"]) if x.get("anio") else "¿?",
+                           "Tipo": x.get("tipo", ""),
+                           "Estado": "Ya cargada" if x["ya_cargada"] else "Nueva", "Enlace": x["url"]} for x in vista])
+    st.caption("Desmarque lo que no sea un acta (agendas, informes, mociones). Vienen marcados los que parecen actas. "
+               "Los de tipo «Enlace» se abren al procesar: si llevan a la página del acta, se descarga el archivo "
+               "que hay en ella. «¿?» = el nombre no dice el año: se revisa al leer el acta y, si es de otro año, "
+               "no se guarda.")
     editado = st.data_editor(tabla, hide_index=True, width="stretch", height=min(36 * len(tabla) + 40, 420),
                              key=f"pag_tabla_{hash(res['url']) % 10**8}_{solo_nuevas}",
-                             disabled=["Documento", "Estado", "Enlace"],
+                             disabled=["Documento", "Año", "Tipo", "Estado", "Enlace"],
                              column_config={"Cargar": st.column_config.CheckboxColumn(width="small"),
                                             "Enlace": st.column_config.LinkColumn(width="medium")})
     marcados = [u for u, m, e in zip(editado.Enlace, editado.Cargar, editado.Estado) if m and e == "Nueva"]
