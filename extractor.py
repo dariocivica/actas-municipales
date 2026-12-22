@@ -413,7 +413,7 @@ Responde SOLO con JSON con esta forma, un elemento por acuerdo y con el mismo n�
 """
 
 
-def evaluar_confianza(acuerdos: list[dict], terminos: list, avance=None, lote: int = 25) -> dict:
+def evaluar_confianza(acuerdos: list[dict], terminos: list, avance=None, lote: int = 25, guardar=None) -> dict:
     """Para acuerdos ya clasificados [{'id','titulo','texto','tema','subtema'}] devuelve {id: 'alta'|'baja'}.
     Primero, sin IA: si las palabras clave del tesauro llevan al mismo subtema, es 'alta'. El resto se le pregunta
     a la IA en grupos (una consulta por grupo)."""
@@ -428,6 +428,9 @@ def evaluar_confianza(acuerdos: list[dict], terminos: list, avance=None, lote: i
             salida[a["id"]] = "alta"
         else:
             resto.append(a)
+    guardar = guardar or (lambda valores: None)
+    if salida:
+        guardar(dict(salida))  # se guarda de una vez, por si algo se interrumpe después
     avance(f"{len(salida)} resueltos con las palabras clave del tesauro", 0.05)
     lista_tesauro = tz.para_prompt(terminos)
     for k in range(0, len(resto), lote):
@@ -441,10 +444,14 @@ def evaluar_confianza(acuerdos: list[dict], terminos: list, avance=None, lote: i
         except ia.CuotaAgotada:  # se devuelve lo que alcanzó; el resto queda para otro día
             salida["__sin_cuota__"] = "si"
             break
+        nuevos = {}
         for item in r.get("r") or []:
             try:
                 a = grupo[int(item.get("n")) - 1]
             except (TypeError, ValueError, IndexError):
                 continue
-            salida[a["id"]] = "alta" if str(item.get("confianza", "")).lower().startswith("alta") else "baja"
+            nuevos[a["id"]] = "alta" if str(item.get("confianza", "")).lower().startswith("alta") else "baja"
+        if nuevos:
+            guardar(nuevos)  # cada grupo queda guardado apenas la IA responde
+            salida.update(nuevos)
     return salida

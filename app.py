@@ -3530,6 +3530,9 @@ def _rev_elegir(acta_id: str):
     st.session_state["rev_sel"] = acta_id
 
 
+LOTE_CONFIANZA = 500
+
+
 def calcular_confianza_pendientes(D, sin_rev: list):
     """Para acuerdos pendientes que se leyeron antes de que existiera la «seguridad de la IA»."""
     if D.empty or "confianza" not in D:
@@ -3539,32 +3542,32 @@ def calcular_confianza_pendientes(D, sin_rev: list):
         if len(falta) else falta
     if falta.empty:
         return
+    total = len(falta)
+    tanda = falta.sort_values(["acta_id", "numero"]).head(LOTE_CONFIANZA)  # de 500 en 500, por actas completas
+    n_t = len(tanda)
     with st.container(border=True, key="conf_previa"):
         c1, c2 = st.columns([3, 1.3], vertical_alignment="center")
-        c1.markdown(f"**{plural(len(falta), 'acuerdo pendiente se leyó', 'acuerdos pendientes se leyeron')} antes de "
+        c1.markdown(f"**{plural(total, 'acuerdo pendiente se leyó', 'acuerdos pendientes se leyeron')} antes de "
                     "que la IA indicara su seguridad**, así que se muestran todos.  \n"
-                    f"<span style='color:{GRIS_TEXTO};font-size:13px'>Puede calcularla ahora: primero con las palabras "
-                    f"clave del tesauro (gratis) y el resto con la IA, "
-                    f"{'como máximo una consulta' if len(falta) <= 25 else f'unas {-(-len(falta) // 25)} consultas como máximo'}."
-                    "</span>", unsafe_allow_html=True)
-        if c2.button("Calcular seguridad", icon=":material/verified:", key="conf_calc", width="stretch",
-                     type="primary"):
+                    f"<span style='color:{GRIS_TEXTO};font-size:13px'>Se calcula de {LOTE_CONFIANZA} en "
+                    f"{LOTE_CONFIANZA} para que no se quede pegado: primero con las palabras clave del tesauro "
+                    f"(gratis) y el resto con la IA, "
+                    f"{'como máximo una consulta' if n_t <= 25 else f'unas {-(-n_t // 25)} consultas como máximo'} "
+                    f"por tanda (2 a 3 minutos)."
+                    + (f" En total son {-(-total // LOTE_CONFIANZA)} tandas: toque el botón una vez por tanda." if total > LOTE_CONFIANZA else "")
+                    + "</span>", unsafe_allow_html=True)
+        etq = "Calcular seguridad" if total <= LOTE_CONFIANZA else f"Calcular los siguientes {n_t}"
+        if c2.button(etq, icon=":material/verified:", key="conf_calc", width="stretch", type="primary"):
             barra = st.progress(0.0, text="Empezando…")
             try:
                 res = extractor.evaluar_confianza(
                     [dict(id=r.id, titulo=r.titulo, texto=r.texto, tema=r.tema, subtema=r.subtema)
-                     for r in falta.itertuples()], terminos, lambda m, p: barra.progress(min(p, 1.0), text=m))
-            except ia.CuotaAgotada:
-                st.warning("Se acabó la cuota de la IA de hoy. Lo que alcanzó a calcularse se guardó; el resto "
-                           "puede calcularlo mañana.", icon=":material/schedule:")
-                return
+                     for r in tanda.itertuples()], terminos, lambda m, p: barra.progress(min(p, 1.0), text=m),
+                    guardar=almacen.guardar_confianza)
             except ia.ErrorIA as e:
-                st.error(str(e))
+                st.error(f"{e} Lo que alcanzó a calcularse quedó guardado; puede tocar el botón de nuevo para seguir.")
                 return
             sin_cuota = res.pop("__sin_cuota__", None)
-            if sin_cuota:
-                st.session_state["aviso_conf"] = True
-            almacen.guardar_confianza(res)
             n_alta = sum(1 for v in res.values() if v == "alta")
             almacen.registrar(quien(), "Calculó la seguridad de acuerdos pendientes",
                               f"{len(res)} acuerdos · {n_alta} seguros")
@@ -3694,15 +3697,24 @@ def seccion_revision():
     with col_q, st.container(key="rev_cola", gap="small"):
         filtro = st.segmented_control("Ver", ["Todas", "Con dudas", "Seguras"], default="Todas", key="rev_filtro",
                                       label_visibility="collapsed") or "Todas"
-        for a in pend.itertuples():
+        tope = st.session_state.get("rev_tope", 40)  # con cientos de actas, la lista se muestra por partes
+        mostradas = 0
+        visibles = [a for a in pend.itertuples() if not ((filtro == "Con dudas" and nivel[a.id][0] == "ok")
+                                                          or (filtro == "Seguras" and nivel[a.id][0] != "ok"))]
+        for a in visibles:
             n_v, txt_v = nivel[a.id]
-            if (filtro == "Con dudas" and n_v == "ok") or (filtro == "Seguras" and n_v != "ok"):
+            if mostradas >= tope and a.id != sel:
                 continue
+            mostradas += 1
             punto = {"ok": "🟢", "duda": "🟡", "mal": "🔴"}[n_v]
             etq = (f"**{a.canton or 'Sin cantón'}** · {a.sesion or 's. n.'}  \n"
                    f"{fecha_palabras(a.fecha) if a.fecha else 'sin fecha'}  \n{punto} {txt_v}")
             st.button(etq, key=f"revq_{a.id}" + ("_on" if a.id == sel else ""), on_click=_rev_elegir,
                       args=(a.id,), width="stretch", type="tertiary")
+        if len(visibles) > mostradas:
+            if st.button(f"Mostrar 40 más (faltan {len(visibles) - mostradas})", key="rev_mas", width="stretch"):
+                st.session_state["rev_tope"] = tope + 40
+                st.rerun()
     a = pend[pend.id == sel].iloc[0]
     with col_a:
         ac = df_todos[df_todos.acta_id == a.id].sort_values("numero")
