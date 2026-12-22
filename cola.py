@@ -51,9 +51,19 @@ def anios_permitidos() -> list[int]:
 _RE_ANIO = re.compile(r"(?<!\d)(19[89]\d|20[0-4]\d)(?!\d)")
 
 
+_RE_FECHA_COMPLETA = re.compile(r"\b\d{1,2}[/.-]\d{1,2}[/.-](20\d{2})\b|\b(20\d{2})[/.-]\d{1,2}[/.-]\d{1,2}\b")
+_RE_PERIODO = re.compile(r"(20\d{2})\s*[-–/]\s*(20\d{2})")
+
+
 def anio_en(texto: str):
-    """Año que aparece en un nombre o enlace (el más reciente, si hay varios). None si no hay."""
-    anios = [int(x) for x in _RE_ANIO.findall(texto or "")]
+    """Año que aparece en un nombre o enlace. Si hay una fecha completa (18/11/2026), se usa esa. Se ignora el
+    período del concejo («130-2024-2028»), que no es el año del acta. None si no hay."""
+    texto = texto or ""
+    fechas = [int(a or b) for a, b in _RE_FECHA_COMPLETA.findall(texto)]
+    if fechas:
+        return max(fechas)
+    sin_periodo = _RE_PERIODO.sub(lambda m: " " if int(m.group(2)) - int(m.group(1)) == 4 else m.group(0), texto)
+    anios = [int(x) for x in _RE_ANIO.findall(sin_periodo)]
     return max(anios) if anios else None
 
 
@@ -151,8 +161,10 @@ def guardar_al_subir(archivos: list, enlaces: list, canton_dado: str, quien: str
                 continue
             almacen.guardar_temporal(nombre, datos, canton_dado, quien, publicar, "", "ocr", huella)
             cuenta["temporal"] += 1
-    for k, url in enumerate(enlaces, start=len(archivos)):
-        avance(k, total, url)
+    for k, enlace in enumerate(enlaces, start=len(archivos)):
+        # cada enlace puede venir solo (url) o con el nombre que muestra la página: (url, nombre)
+        url, nombre_pag = enlace if isinstance(enlace, (tuple, list)) else (enlace, "")
+        avance(k, total, nombre_pag or url)
         nombres.append(url)
         previa_u = almacen.acta_por_url(url)
         if previa_u:
@@ -160,7 +172,7 @@ def guardar_al_subir(archivos: list, enlaces: list, canton_dado: str, quien: str
                                             "procesar.")
             cuenta["repetidas"] += 1
             continue
-        almacen.guardar_temporal(url, None, canton_dado, quien, publicar, url, "enlace", "")
+        almacen.guardar_temporal(nombre_pag or url, None, canton_dado, quien, publicar, url, "enlace", "")
         cuenta["temporal"] += 1
     avance(total, total, "")
     lote = ESTADO["lotes"].get(quien)
@@ -256,12 +268,19 @@ def descargar(url: str, _profundidad: int = 0) -> tuple[str, bytes]:
 
 
 class _Enlaces(__import__("html.parser").parser.HTMLParser):
-    """Recoge los enlaces <a href> de una página con su texto visible."""
+    """Recoge los enlaces <a href> de una página con su texto visible y el texto de la fila (o elemento de lista)
+    donde están. Muchas páginas ponen «Ver PDF» como enlace y el nombre y la fecha del acta al lado, en la fila."""
     def __init__(self):
         super().__init__()
         self.enlaces, self._actual, self._texto = [], None, []
+        self.filas, self._fila, self._n_fila, self._prof = {}, None, 0, 0
 
     def handle_starttag(self, tag, attrs):
+        if tag in ("tr", "li") and self._fila is None:
+            self._n_fila += 1
+            self._fila, self._prof, self._tag_fila = [], 0, tag
+        elif self._fila is not None and tag == getattr(self, "_tag_fila", None):
+            self._prof += 1
         if tag == "a":
             self._actual = dict(attrs).get("href")
             self._texto = []
@@ -269,11 +288,20 @@ class _Enlaces(__import__("html.parser").parser.HTMLParser):
     def handle_data(self, data):
         if self._actual is not None:
             self._texto.append(data)
+        if self._fila is not None:
+            self._fila.append(data)
 
     def handle_endtag(self, tag):
         if tag == "a" and self._actual is not None:
-            self.enlaces.append((self._actual, " ".join("".join(self._texto).split())))
+            self.enlaces.append((self._actual, " ".join("".join(self._texto).split()),
+                                 self._n_fila if self._fila is not None else 0))
             self._actual = None
+        if self._fila is not None and tag == getattr(self, "_tag_fila", None):
+            if self._prof:
+                self._prof -= 1
+            else:
+                self.filas[self._n_fila] = " ".join(" ".join(self._fila).split())
+                self._fila = None
 
 
 _ES_ARCHIVO = re.compile(r"\.(pdf|docx?)(\?|#|$)|drive\.google\.com/(file/d/|open\?id=|uc\?)|"
@@ -282,6 +310,8 @@ _PARECE_DESCARGA = re.compile(r"descarg|download|archivo|attachment|getfile|file
                               r"[?&](id|file|doc|archivo)=", re.I)
 _REDES = re.compile(r"facebook\.com|twitter\.com|x\.com/|instagram\.com|youtube\.com|whatsapp|wa\.me|"
                     r"linkedin\.com|tiktok\.com|maps\.google", re.I)
+_TEXTO_GENERICO = re.compile(r"^(ver|descargar|abrir|bajar|consultar)?\s*(el\s+)?(pdf|word|docx?|documento|archivo|"
+                             r"acta|aqu[ií]|m[aá]s|ver m[aá]s|leer m[aá]s)?\s*$|^(ver|descargar|abrir)$", re.I)
 _PARECE_ACTA = re.compile(r"acta|sesi[oó]n|ordinaria|extraordinaria", re.I)
 _NO_ES_ACTA = re.compile(r"agenda|orden del d[ií]a|informe|moci[oó]n|presupuesto|reglamento|licitaci|cartel|"
                          r"convocatoria|edicto|formulario", re.I)
@@ -302,25 +332,37 @@ def _archivos_en_html(contenido: bytes, base: str, tipo_http: str = "") -> list[
         return []
     vistos, salida = set(), []
     base_sin = base.split("#")[0]
-    for href, texto in p.enlaces:
+    if p._fila is not None:  # fila sin cerrar al final de la página
+        p.filas[p._n_fila] = " ".join(" ".join(p._fila).split())
+    for href, texto, n_fila in p.enlaces:
+        fila = p.filas.get(n_fila, "") if n_fila else ""
+        generico = (len(texto) < 4 or _TEXTO_GENERICO.match(texto)) and bool(fila)
+        contexto = fila.replace(texto, " ").strip() if generico else ""
         if not href or href.strip().startswith(("mailto:", "javascript:", "#", "tel:")):
             continue
         completo = urljoin(base, href.strip()).split("#")[0]
         if completo in vistos or completo == base_sin or _REDES.search(completo):
             continue
         archivo = unquote(urlparse(completo).path.rsplit("/", 1)[-1])
-        junto = f"{texto} {archivo}"
+        junto = f"{texto} {contexto} {archivo}"
         parece = bool(_PARECE_ACTA.search(junto)) and not _NO_ES_ACTA.search(junto)
+        dice_pdf = re.search(r"\bpdf\b", texto, re.I)
+        dice_word = re.search(r"\b(word|docx?)\b", texto, re.I)
         if _ES_ARCHIVO.search(completo):
             ext = re.search(r"\.(pdf|docx?)", completo, re.I)
             tipo = ("PDF" if ext and ext.group(1).lower() == "pdf" else "Word") if ext else "Archivo en la nube"
+        elif (dice_pdf or dice_word) and (_PARECE_DESCARGA.search(completo) or parece):
+            # «Ver PDF» que lleva a download.php?id=…: es el archivo, aunque el enlace no termine en .pdf
+            tipo = "PDF" if dice_pdf else "Word"
         elif parece or (_PARECE_DESCARGA.search(completo) and _PARECE_ACTA.search(junto)):
             tipo = "Enlace"
         else:
             continue
         vistos.add(completo)
-        nombre = texto if len(texto) >= 4 and texto.lower() not in ("descargar", "ver", "aquí", "aqui", "pdf",
-                                                                      "ver más", "ver mas", "leer más") else archivo
+        if contexto:
+            nombre = contexto
+        else:
+            nombre = texto if len(texto) >= 4 and not _TEXTO_GENERICO.match(texto) else archivo
         salida.append({"url": completo, "nombre": nombre or completo, "tipo": tipo, "parece_acta": parece})
     return salida
 
@@ -370,6 +412,13 @@ def _preparar_temporales() -> None:
             if t["tipo"] == "enlace":
                 try:
                     nombre_arch, datos = descargar(t["url"])
+                    # «download.pdf», «file.pdf»…: se usa el nombre que mostraba la página de actas
+                    base = nombre_arch.rsplit(".", 1)[0].lower()
+                    if t["nombre"] and t["nombre"] != t["url"] and (
+                            len(base) < 4 or base in ("download", "descargar", "file", "archivo", "getfile", "ver",
+                                                      "documento", "index", "view", "acta")):
+                        limpio = re.sub(r"[^\w\s.-]", " ", t["nombre"].replace("/", "-")).strip()[:120]
+                        nombre_arch = f"{limpio}.{nombre_arch.rsplit('.', 1)[-1]}"
                 except ValueError as e:
                     _resultado(mostrar, quien, "error", str(e))
                     almacen.registrar(quien, "Error al leer acta", f"{t['url']} · {str(e)[:200]}")

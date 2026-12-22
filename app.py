@@ -3218,7 +3218,8 @@ def desde_pagina_de_actas(canton: str) -> list:
                              disabled=["Documento", "Año", "Tipo", "Estado", "Enlace"],
                              column_config={"Cargar": st.column_config.CheckboxColumn(width="small"),
                                             "Enlace": st.column_config.LinkColumn(width="medium")})
-    marcados = [u for u, m, e in zip(editado.Enlace, editado.Cargar, editado.Estado) if m and e == "Nueva"]
+    marcados = [(u, d) for u, d, m, e in zip(editado.Enlace, editado.Documento, editado.Cargar, editado.Estado)
+                if m and e == "Nueva"]
     st.caption(f"{plural(len(marcados), 'documento marcado', 'documentos marcados')} para procesar.")
     return marcados
 
