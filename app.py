@@ -265,6 +265,12 @@ details.acu[open] .acu-adel {{ display: none; }}
 .st-key-rev_cola [data-testid="stButton"] button > div {{ justify-content: flex-start; width: 100%; }}
 .st-key-rev_cola [data-testid="stButton"] button p {{ font-size: 13px; text-align: left; line-height: 1.35; color: #33475B; }}
 .st-key-rev_cola [class*="_on"] button {{ background: #E3EEF2 !important; border-color: #5E9DB8 !important; }}
+.st-key-rev_seguras {{ background: #E9F4F2; border-radius: 12px; padding: 8px 12px; justify-content: space-between; }}
+.st-key-rev_seguras [data-testid="stMarkdownContainer"] p {{ margin: 0; }}
+.rev-seg {{ display: inline-block; font-size: 13.5px; font-weight: 700; border-radius: 999px; padding: 4px 12px;
+  margin-top: 6px; }}
+.rev-seg.ok {{ background: #E1F2EF; color: #2E6B64; }} .rev-seg.duda {{ background: #FBEBD3; color: #8A5A0B; }}
+.rev-seg.mal {{ background: #FBE6DC; color: #9A3F18; }}
 .rev-cab b {{ display: block; font-size: 19px; color: {AZUL}; font-weight: 800; }}
 .rev-cab span {{ font-size: 12.5px; color: {GRIS_TEXTO}; }}
 .rev-chk {{ display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }}
@@ -3644,12 +3650,57 @@ def seccion_revision():
     else:
         n_acu = pd.Series(dtype=int)
 
+    # Seguridad de cada acta: segura (nada que revisar), con dudas o con problemas
+    publicadas = actas_todas[actas_todas.estado.fillna("publicada") == "publicada"]
+    ya_hay = set(zip(publicadas.canton, publicadas.fecha))
+    sin_conf = set(_D[_D.get("confianza", "") == ""].acta_id) if len(_D) and "confianza" in _D else set()
+
+    def seguridad(a):
+        problemas = []
+        if not a.canton or a.canton not in CANTONES:
+            problemas.append("revise el cantón")
+        if not a.fecha:
+            problemas.append("sin fecha")
+        if a.fecha and (a.canton, a.fecha) in ya_hay:
+            problemas.append("posible repetida")
+        if problemas:
+            return "mal", ", ".join(problemas).capitalize()
+        dudosos = int(n_acu.get(a.id, 0))
+        if dudosos:
+            return "duda", f"{plural(dudosos, 'acuerdo dudoso', 'acuerdos dudosos')}"
+        if a.id in sin_conf and int(a.n_acuerdos or 0):
+            return "duda", "Seguridad sin calcular"
+        return "ok", "Segura: nada que revisar"
+    nivel = {a.id: seguridad(a) for a in pend.itertuples()}
+    seguras = [a for a in pend.itertuples() if nivel[a.id][0] == "ok"]
+    if seguras and puede("usuarios"):
+        with st.container(key="rev_seguras", horizontal=True, vertical_alignment="center"):
+            st.markdown(f"🟢 **{plural(len(seguras), 'acta es segura', 'actas son seguras')}**: la IA no tiene dudas en "
+                        "ningún acuerdo y no hay alertas.")
+            with st.popover(f"Aprobar las {len(seguras)} seguras" if len(seguras) > 1 else "Aprobar la segura",
+                            icon=":material/done_all:", type="primary"):
+                st.write("Se publicarán estas actas:")
+                st.markdown("\n".join(f"- {esc(x.canton)} · {esc(x.sesion or 's. n.')} · "
+                                       f"{esc(fecha_palabras(x.fecha))}" for x in seguras[:15])
+                            + (f"\n- … y {len(seguras) - 15} más" if len(seguras) > 15 else ""))
+                if st.button("Sí, aprobar y publicar", type="primary", key="apr_seguras"):
+                    for x in seguras:
+                        almacen.aprobar_acta(x.id, quien())
+                    almacen.registrar(quien(), "Aprobó actas seguras en lote", f"{len(seguras)} actas")
+                    st.toast(f"Se publicaron {len(seguras)} actas seguras.", icon=":material/done_all:")
+                    st.session_state["rev_sel"] = None
+                    st.rerun()
     col_q, col_a = st.columns([1, 3], gap="medium")
     with col_q, st.container(key="rev_cola", gap="small"):
+        filtro = st.segmented_control("Ver", ["Todas", "Con dudas", "Seguras"], default="Todas", key="rev_filtro",
+                                      label_visibility="collapsed") or "Todas"
         for a in pend.itertuples():
-            alerta = " ⚠" if (int(a.n_acuerdos or 0) == 0 or not a.fecha or not a.canton) else ""
+            n_v, txt_v = nivel[a.id]
+            if (filtro == "Con dudas" and n_v == "ok") or (filtro == "Seguras" and n_v != "ok"):
+                continue
+            punto = {"ok": "🟢", "duda": "🟡", "mal": "🔴"}[n_v]
             etq = (f"**{a.canton or 'Sin cantón'}** · {a.sesion or 's. n.'}  \n"
-                   f"{fecha_palabras(a.fecha) if a.fecha else 'sin fecha'} · {n_acu.get(a.id, 0)} por revisar{alerta}")
+                   f"{fecha_palabras(a.fecha) if a.fecha else 'sin fecha'}  \n{punto} {txt_v}")
             st.button(etq, key=f"revq_{a.id}" + ("_on" if a.id == sel else ""), on_click=_rev_elegir,
                       args=(a.id,), width="stretch", type="tertiary")
     a = pend[pend.id == sel].iloc[0]
@@ -3672,6 +3723,9 @@ def seccion_revision():
                     (sin_c == 0, "Todos los acuerdos clasificados", f"{plural(sin_c, 'acuerdo', 'acuerdos')} sin clasificar"),
                     (len(mismas) == 0, "No está repetida", "Posible acta repetida"),
                     (len(ac) > 0, f"{plural(len(ac), 'acuerdo', 'acuerdos')}", "No se detectaron acuerdos")]
+        n_v, txt_v = nivel[a.id]
+        st.markdown(f'<div class="rev-seg {n_v}">{ {"ok": "🟢", "duda": "🟡", "mal": "🔴"}[n_v] } {esc(txt_v)}</div>',
+                    unsafe_allow_html=True)
         st.markdown('<div class="rev-chk">' + "".join(
             f'<span class="{"ok" if ok else "wa"}">{"✓" if ok else "!"} {esc(t_ok if ok else t_mal)}</span>'
             for ok, t_ok, t_mal in chequeos) + "</div>", unsafe_allow_html=True)
