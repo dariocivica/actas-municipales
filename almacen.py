@@ -19,6 +19,10 @@ from cantones import provincia_de
 RUTA_SQLITE = Path(__file__).parent / "datos" / "actas.db"
 
 ESQUEMA = [
+    # Cada revisión de una persona sobre un tema puesto por la IA: si lo confirmó o lo corrigió (para aprender)
+    """CREATE TABLE IF NOT EXISTS correcciones (
+        id TEXT PRIMARY KEY, acuerdo_id TEXT, titulo TEXT, tema_ia TEXT, subtema_ia TEXT,
+        tema TEXT, subtema TEXT, quien TEXT, creado REAL)""",
     """CREATE TABLE IF NOT EXISTS actas (
         id TEXT PRIMARY KEY, archivo TEXT, canton TEXT, provincia TEXT,
         sesion TEXT, fecha TEXT, n_acuerdos INTEGER, creado REAL)""",
@@ -345,17 +349,63 @@ def marcar_muestra(acta_id: str, valor: int = 1) -> None:
         con.execute(text("UPDATE actas SET muestra=:m WHERE id=:id"), dict(m=valor, id=acta_id))
 
 
-def confirmar_acuerdo(acuerdo_id: str) -> None:
+def _anotar_revision(con, acuerdo_id: str, tema: str | None, subtema: str | None, quien: str) -> None:
+    """Guarda qué había puesto la IA y qué dejó la persona (solo si el tema todavía era el de la IA)."""
+    fila = con.execute(text("SELECT titulo, tema, subtema, manual FROM acuerdos WHERE id=:id"),
+                       dict(id=acuerdo_id)).fetchone()
+    if not fila or int(fila[3] or 0) == 1:
+        return
+    con.execute(text("INSERT INTO correcciones (id, acuerdo_id, titulo, tema_ia, subtema_ia, tema, subtema, quien, "
+                     "creado) VALUES (:i, :a, :ti, :t1, :s1, :t2, :s2, :q, :c)"),
+                dict(i=uuid.uuid4().hex, a=acuerdo_id, ti=fila[0] or "", t1=fila[1] or "", s1=fila[2] or "",
+                     t2=fila[1] if tema is None else tema, s2=fila[2] if subtema is None else subtema,
+                     q=quien, c=time.time()))
+
+
+def confirmar_acuerdo(acuerdo_id: str, quien: str = "") -> None:
     """Una persona confirmó que el tema que puso la IA está bien."""
     with motor().begin() as con:
+        _anotar_revision(con, acuerdo_id, None, None, quien)
         con.execute(text("UPDATE acuerdos SET confianza='alta', manual=1 WHERE id=:id"), dict(id=acuerdo_id))
 
 
-def cambiar_tema(acuerdo_id: str, tema: str, subtema: str) -> None:
+def confirmar_acuerdos(ids: list[str], quien: str = "") -> None:
+    """Acuerdos que una persona vio y aprobó sin cambiar (cuentan como aciertos de la IA)."""
+    if not ids:
+        return
+    with motor().begin() as con:
+        for i in ids:
+            _anotar_revision(con, i, None, None, quien)
+
+
+def cambiar_tema(acuerdo_id: str, tema: str, subtema: str, quien: str = "") -> None:
     """Corrección hecha a mano por una persona: queda marcada como manual."""
     with motor().begin() as con:
+        _anotar_revision(con, acuerdo_id, tema, subtema, quien)
         con.execute(text("UPDATE acuerdos SET tema=:t, subtema=:s, manual=1, confianza='alta' WHERE id=:id"),
                     dict(t=tema, s=subtema, id=acuerdo_id))
+
+
+def correcciones_df() -> pd.DataFrame:
+    with motor().connect() as con:
+        d = pd.read_sql_query(text("SELECT * FROM correcciones"), con)
+    for col in ("titulo", "tema_ia", "subtema_ia", "tema", "subtema"):
+        d[col] = d[col].fillna("").astype(str)
+    return d
+
+
+def pool_ejemplos(maximo: int = 1500) -> list[tuple[str, str, str]]:
+    """Todos los acuerdos clasificados o confirmados por el equipo, sin repetir títulos: [(título, tema, subtema)]."""
+    with motor().connect() as con:
+        filas = con.execute(text("SELECT titulo, tema, subtema FROM acuerdos WHERE manual=1 AND tema <> 'Sin clasificar' "
+                                 "AND titulo <> '' ORDER BY fecha DESC LIMIT :m"), dict(m=maximo * 2)).fetchall()
+    vistos, salida = set(), []
+    for t, tema, sub in filas:
+        clave = (t or "").strip().lower()
+        if clave and clave not in vistos:
+            vistos.add(clave)
+            salida.append((t.strip(), tema, sub or ""))
+    return salida[:maximo]
 
 
 def reclasificar(cambios: list[tuple[str, str, str]]) -> None:

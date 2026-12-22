@@ -219,7 +219,7 @@ def bloque_ejemplos(ejemplos, terminos) -> str:
 
 
 def procesar_texto(nombre: str, texto: str, terminos: list, canton_dado: str = "", avance=None,
-                   ejemplos=None) -> dict:
+                   ejemplos=None, reglas: str = "") -> dict:
     """Lo mismo que procesar_acta, pero a partir del texto ya extraído (se usa también para la cola)."""
     avance = avance or (lambda msg, p: None)
     if len(re.sub(r"\s", "", texto)) < 200:
@@ -231,7 +231,7 @@ def procesar_texto(nombre: str, texto: str, terminos: list, canton_dado: str = "
     acuerdos, vistos, asis_r = [], set(), []
     partes = fragmentos(texto, ia.TAM_FRAGMENTO)
     lista_tesauro = tz.para_prompt(terminos)
-    txt_ejemplos = bloque_ejemplos(ejemplos, terminos)
+    txt_ejemplos = bloque_ejemplos(ejemplos, terminos) + (reglas or "")
 
     for i, parte in enumerate(partes, start=1):
         avance(f"Buscando acuerdos (parte {i} de {len(partes)})", 0.35 + 0.6 * (i - 1) / len(partes))

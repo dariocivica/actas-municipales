@@ -38,6 +38,7 @@ import informe
 import tarjeta
 import compartir
 import control
+import aprender
 import cola
 import tesauro as tz
 from cantones import CANTONES, PROVINCIAS, norm, provincia_de
@@ -3426,6 +3427,90 @@ def sugerencias_tesauro():
                     st.rerun()
 
 
+def panel_aprendizaje():
+    """Lo que la IA aprendió del equipo y si los errores van bajando."""
+    try:
+        nuevas = aprender.auto_tesauro()
+    except Exception:
+        nuevas = []
+    if nuevas:
+        st.session_state["tesauro_v"] = st.session_state.get("tesauro_v", 0) + 1
+        st.toast("La IA aprendió palabras nuevas: " + ", ".join(f"«{w}»" for w, _, _, _ in nuevas),
+                 icon=":material/school:")
+    try:
+        corr = almacen.correcciones_df()
+    except Exception:
+        corr = pd.DataFrame()
+    lista_reglas = aprender.reglas(terminos, corr) if not corr.empty else []
+    agregadas = aprender.palabras_agregadas()
+    try:
+        n_ej = len(almacen.pool_ejemplos())
+    except Exception:
+        n_ej = 0
+    pub = cola.config_publicacion()
+    meses = aprender.errores_por_mes(corr)
+    with st.container(border=True, key="aprendizaje"):
+        st.markdown("#### :material/school: Lo que la IA aprendió")
+        st.caption("La IA aprende sola del trabajo del equipo: usa como ejemplo las correcciones más parecidas a cada "
+                   f"acta, convierte en regla los errores que se corrigen {aprender.MIN_REGLA} veces o más, y agrega al "
+                   f"tesauro las palabras que aparecen en {aprender.MIN_PALABRA} o más correcciones hacia el mismo "
+                   "subtema.")
+        k = st.columns(4)
+        cifras = [(f"{n_ej:,}".replace(",", " "), "ejemplos del equipo"), (len(lista_reglas), "reglas aprendidas"),
+                  (len(agregadas), "palabras agregadas solas"),
+                  (f"{pub['ok']} de {pub['ok'] + pub['error']}" if pub["ok"] + pub["error"] else "—",
+                   "muestras de control correctas")]
+        for col, (v, t) in zip(k, cifras):
+            col.markdown(f"<div style='font-size:26px;font-weight:800;color:{AZUL}'>{v}</div>"
+                         f"<div style='color:{GRIS_TEXTO};font-size:13px'>{t}</div>", unsafe_allow_html=True)
+        if len(meses):
+            st.markdown("<div style='margin-top:14px'><b>De cada 100 acuerdos que el equipo revisa, ¿cuántos tuvo "
+                        "que corregir?</b></div>", unsafe_allow_html=True)
+            filas = []
+            for m in meses.tail(12).itertuples():
+                anio, mes = m.mes.split("-")
+                ancho = max(2, m.por_100)
+                filas.append(f"<div style='display:flex;align-items:center;gap:10px;margin:3px 0'>"
+                             f"<span style='width:70px;font-size:13px;color:{GRIS_TEXTO}'>"
+                             f"{MESES_LARGOS[int(mes) - 1][:3]} {anio}</span>"
+                             f"<div style='flex:1;background:{AIRE};border-radius:6px;height:16px'>"
+                             f"<div style='width:{ancho}%;background:{NARANJA if m.por_100 > 20 else VERDE};"
+                             f"height:16px;border-radius:6px'></div></div>"
+                             f"<span style='width:150px;font-size:13px'><b>{m.por_100}</b> "
+                             f"<span style='color:{GRIS_TEXTO}'>({int(m.corregidos)} de {int(m.revisados)})</span>"
+                             f"</span></div>")
+            st.markdown("".join(filas), unsafe_allow_html=True)
+            if len(meses) >= 2:
+                antes, ahora = int(meses.por_100.iloc[-2]), int(meses.por_100.iloc[-1])
+                st.caption("▼ Va bajando: la IA se equivoca menos que el mes anterior." if ahora < antes else
+                           "▲ Subió respecto al mes anterior: revise las reglas y el tesauro." if ahora > antes else
+                           "= Igual que el mes anterior.")
+        else:
+            st.caption("Se empieza a medir desde ahora: cada acuerdo que el equipo confirma o corrige cuenta.")
+        if lista_reglas:
+            with st.expander(f"Reglas aprendidas ({len(lista_reglas)})", icon=":material/rule:"):
+                for x in lista_reglas:
+                    sobre = ", ".join(f"«{w}»" for w in x["palabras"]) or "acuerdos como «" + x["ejemplos"][0][:70] + "»"
+                    st.markdown(f"- **{esc(sobre)}** → {esc(x['a'].replace(' > ', ' › '))}, no "
+                                f"{esc(x['de'].replace(' > ', ' › '))} <span style='color:{GRIS_TEXTO}'>· corregido "
+                                f"{x['veces']} veces</span>", unsafe_allow_html=True)
+        if agregadas:
+            with st.expander(f"Palabras que se agregaron solas al tesauro ({len(agregadas)})",
+                             icon=":material/auto_awesome:"):
+                st.caption("Si alguna no le parece, quítela: no se volverá a agregar.")
+                for j, x in enumerate(reversed(agregadas[-40:])):
+                    with st.container(key=f"apfila_{j}", horizontal=True, vertical_alignment="center"):
+                        st.markdown(f"**«{esc(x['palabra'])}»** → {esc(x['tema'])} › {esc(x['subtema'])}  \n"
+                                    f"<span style='color:{GRIS_TEXTO};font-size:13px'>{x['fecha']} · en {x['veces']} "
+                                    f"acuerdos corregidos, como: {esc(x.get('ejemplo', ''))}</span>",
+                                    unsafe_allow_html=True)
+                        if puede("usuarios") and st.button("Quitar", key=f"ap_q_{j}", type="tertiary",
+                                                           icon=":material/close:"):
+                            aprender.quitar_palabra(x["palabra"], x["tema"], x["subtema"], quien())
+                            st.session_state["tesauro_v"] = st.session_state.get("tesauro_v", 0) + 1
+                            st.rerun()
+
+
 def seccion_tesauro():
     st.write("Una línea por subtema: `Tema > Subtema | sinónimo; sinónimo`. También puede pegar tres columnas "
              "de Excel (tema, subtema, sinónimos). Lo que no encaje queda como **Sin clasificar**: "
@@ -3433,6 +3518,7 @@ def seccion_tesauro():
     st.caption(f"Además existe siempre el tema **{tz.TRAMITE}** (aprobación de actas y orden del día). No hace falta "
                "escribirlo: esos acuerdos se reconocen solos, no se muestran al público y no cuentan en los análisis. "
                "Si un acuerdo quedó ahí por error, corríjalo en «Acuerdos publicados».")
+    panel_aprendizaje()
     sugerencias_tesauro()
     c1, c2 = st.columns(2, gap="large")
     with c1:
@@ -3677,10 +3763,10 @@ def revision_rapida(pend, sin_rev: list, nivel: dict):
         st.rerun()
     if bien or cambiar or quitar:
         if bien:
-            almacen.confirmar_acuerdo(r.id)
+            almacen.confirmar_acuerdo(r.id, quien())
         elif cambiar:
             t_n, _, s_n = nuevo.partition(" > ")
-            almacen.cambiar_tema(r.id, t_n, s_n)
+            almacen.cambiar_tema(r.id, t_n, s_n, quien())
         else:
             almacen.borrar_acuerdos([r.id], r.acta_id)
         st.session_state["rr_hechos"] = st.session_state.get("rr_hechos", 0) + 1
@@ -3962,7 +4048,7 @@ def seccion_revision():
                 nueva = st.session_state.get(f"rv_c_{r.id}", clasif[r.id])
                 if nueva != clasif[r.id]:
                     t_n, _, s_n = nueva.partition(" > ")
-                    almacen.cambiar_tema(r.id, t_n, s_n)
+                    almacen.cambiar_tema(r.id, t_n, s_n, quien())
                     n_cambios += 1
                 tit = (st.session_state.get(f"rv_t_{r.id}") or "").strip()
                 if tit and tit != r.titulo:
@@ -3986,6 +4072,9 @@ def seccion_revision():
                                            plural(n_err, "corrección", "correcciones") if n_err else "")
                     if n_err:
                         st.session_state["aviso_pausa"] = True
+                almacen.confirmar_acuerdos([r.id for r in ac.itertuples() if r.id not in quitar
+                                            and st.session_state.get(f"rv_c_{r.id}", clasif[r.id]) == clasif[r.id]],
+                                           quien())
                 almacen.aprobar_acta(a.id, quien())
                 almacen.registrar(quien(), "Aprobó acta", f"{a.archivo} · {a.canton} · {len(ac) - len(quitar)} acuerdos")
                 resto_ids = [x for x in ids if x != a.id]
@@ -4359,7 +4448,7 @@ def seccion_acuerdos_publicados():
     if st.button(f"Guardar cambios ({len(cambios)})", type="primary", disabled=cambios.empty):
         for r in cambios.itertuples():
             tema_n, _, sub_n = r.clasificacion.partition(" > ")
-            almacen.cambiar_tema(r.id, tema_n, sub_n)
+            almacen.cambiar_tema(r.id, tema_n, sub_n, quien())
             almacen.registrar(quien(), "Corrigió tema", f"{r.titulo} → {r.clasificacion}")
         st.rerun()
 

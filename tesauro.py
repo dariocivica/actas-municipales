@@ -163,7 +163,8 @@ def _palabras(titulo: str) -> set:
     return set(toks) | pares
 
 
-def sugerir_sinonimos(terminos: list, filas, descartadas: set, maximo: int = 15) -> list:
+def sugerir_sinonimos(terminos: list, filas, descartadas: set, maximo: int = 15, minimo: int = 2,
+                     especificidad_min: float = 0.6) -> list:
     """Palabras que aparecen en varios acuerdos corregidos a mano hacia un mismo subtema y casi nunca en otros.
     «filas»: iterable de (titulo, tema, subtema, manual). Devuelve [(palabra, tema, subtema, veces, ejemplos)]."""
     por_t = {(x.tema, x.subtema): x for x in terminos if x.tema != TRAMITE}
@@ -181,12 +182,12 @@ def sugerir_sinonimos(terminos: list, filas, descartadas: set, maximo: int = 15)
                 ejemplos.setdefault(k, []).append(tit)
     cand = []
     for (w, tema, sub), n in en_grupo.items():
-        if n < 2 or f"{w}|{tema}|{sub}" in descartadas or w in todas_sin:
+        if n < minimo or f"{w}|{tema}|{sub}" in descartadas or w in todas_sin:
             continue
         if any(w in s or s in w for s in ya[(tema, sub)] if len(s) >= 4):
             continue
         especificidad = n / total.get(w, n)
-        if especificidad < 0.6:
+        if especificidad < especificidad_min:
             continue
         cand.append((n * especificidad + (0.5 if " " in w else 0), w, tema, sub, n, ejemplos[(w, tema, sub)][:3]))
     cand.sort(key=lambda x: -x[0])
@@ -220,6 +221,28 @@ def agregar_sinonimo(texto: str, tema: str, sub: str, palabra: str) -> str:
         if x.tema == TRAMITE:
             continue
         sins = list(x.sinonimos) + ([palabra] if (norm(x.tema), norm(x.subtema)) == (norm(tema), norm(sub)) else [])
+        nuevos.append(f"{x.tema} > {x.subtema} | {'; '.join(sins)}")
+    return "\n".join(nuevos)
+
+
+def quitar_sinonimo(texto: str, tema: str, sub: str, palabra: str) -> str:
+    """Devuelve el texto del tesauro sin «palabra» como sinónimo de Tema > Subtema."""
+    lineas = texto.splitlines()
+    for i, linea in enumerate(lineas):
+        if ">" not in linea or linea.strip().startswith("#"):
+            continue
+        izq, sep, der = linea.partition("|")
+        t, _, s = izq.partition(">")
+        if norm(t) == norm(tema) and norm(s) == norm(sub):
+            sins = [x.strip() for x in der.split(";") if x.strip() and norm(x) != norm(palabra)]
+            lineas[i] = f"{izq.rstrip()} | {'; '.join(sins)}" if sins else izq.rstrip()
+            return "\n".join(lineas)
+    nuevos = []
+    for x in parsear(texto):
+        if x.tema == TRAMITE:
+            continue
+        sins = [w for w in x.sinonimos if not ((norm(x.tema), norm(x.subtema)) == (norm(tema), norm(sub))
+                                               and norm(w) == norm(palabra))]
         nuevos.append(f"{x.tema} > {x.subtema} | {'; '.join(sins)}")
     return "\n".join(nuevos)
 

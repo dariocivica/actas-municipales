@@ -421,18 +421,29 @@ def _preparar_temporales() -> None:
             ESTADO["preparando"] = []
 
 
-_EJ = {"t": 0.0, "lista": []}
+_EJ = {"t": 0.0, "lista": [], "reglas": ""}
 
 
-def _ejemplos() -> list:
-    """Correcciones del equipo para dárselas a la IA como ejemplo (se refrescan cada 10 minutos)."""
+def _refrescar_aprendizaje(terminos: list) -> None:
+    """Correcciones del equipo y reglas aprendidas para la IA (se refrescan cada 10 minutos)."""
     if time.time() - _EJ["t"] > 600:
+        import aprender
         try:
-            _EJ["lista"] = almacen.ejemplos_manuales(30)
+            _EJ["lista"] = almacen.pool_ejemplos()
         except Exception:
             _EJ["lista"] = []
+        try:
+            _EJ["reglas"] = aprender.bloque_reglas(aprender.reglas(terminos))
+        except Exception:
+            _EJ["reglas"] = ""
         _EJ["t"] = time.time()
-    return _EJ["lista"]
+
+
+def _ejemplos(texto: str = "", terminos: list | None = None) -> list:
+    """Los ejemplos del equipo más parecidos a esta acta."""
+    import aprender
+    _refrescar_aprendizaje(terminos or [])
+    return aprender.elegir_ejemplos(_EJ["lista"], texto)
 
 
 def _leer_uno(item: dict, terminos: list, alto: threading.Event) -> bool:
@@ -450,7 +461,7 @@ def _leer_uno(item: dict, terminos: list, alto: threading.Event) -> bool:
         for _ in range(8):  # límite por minuto: esperar y reintentar (hasta ~8 minutos)
             try:
                 res = extractor.procesar_texto(nombre, item["texto"], terminos, item["canton_dado"] or "",
-                                               ejemplos=_ejemplos())
+                                               ejemplos=_ejemplos(item["texto"], terminos), reglas=_EJ["reglas"])
                 break
             except ia.LimiteMinuto:
                 if alto.is_set():
@@ -710,6 +721,11 @@ def _trabajar(terminos: list) -> None:
                                "No se pudo leer todavía (la IA estaba ocupada o hubo un error). Quedó en la cola "
                                "de lectura y se reintentará automáticamente.")
                 break
+        try:  # aprender palabras nuevas de las correcciones del equipo
+            import aprender
+            aprender.auto_tesauro()
+        except Exception as e:
+            ESTADO["ultimo_error"] = f"Aprendizaje: {e}"
         try:
             publicar_seguras(terminos)
             if not ESTADO["sin_cuota"]:
