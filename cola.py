@@ -483,7 +483,8 @@ def _leer_uno(item: dict, terminos: list, alto: threading.Event) -> bool:
         return True
     # Un acta sin acuerdos, o solo con acuerdos de rutina (aprobar actas, orden del día), no necesita revisión
     import tesauro as tz
-    de_fondo = [x for x in res["acuerdos"] if x.get("tema") != tz.TRAMITE and not tz.tramite_de(x.get("titulo", ""))]
+    de_fondo = [x for x in res["acuerdos"] if not tz.no_requiere_revision(x.get("tema", ""), x.get("subtema", ""),
+                                                                          x.get("titulo", ""), _SIN_REV["lista"])]
     sin_acuerdos = len(de_fondo) == 0
     publicar = bool(item["publicar"]) or sin_acuerdos
     estado = "publicada" if publicar else "borrador"
@@ -491,11 +492,11 @@ def _leer_uno(item: dict, terminos: list, alto: threading.Event) -> bool:
     almacen.quitar_de_cola(item["id"])
     almacen.registrar(quien or "cola", "Cargó acta",
                       f"{nombre} · {res['canton']} · {len(res['acuerdos'])} acuerdos · "
-                      f"{('publicada (solo acuerdos de rutina)' if res['acuerdos'] else 'publicada sin acuerdos') if sin_acuerdos else 'publicada' if publicar else 'pendiente de revisión'}")
+                      f"{('publicada (solo acuerdos sin revisión)' if res['acuerdos'] else 'publicada sin acuerdos') if sin_acuerdos else 'publicada' if publicar else 'pendiente de revisión'}")
     _resultado(mostrar, quien, "ok",
                f"{len(res['acuerdos'])} acuerdos · {len(res.get('asistencia', []))} en la asistencia · "
                f"{res['canton']}{(' · ' + res['fecha']) if res.get('fecha') else ''}"
-               + ((" · solo tiene acuerdos de rutina: se publicó directo" if res["acuerdos"] else
+               + ((" · solo tiene acuerdos que no necesitan revisión: se publicó directo" if res["acuerdos"] else
                    " · no tiene acuerdos: se publicó directo") if sin_acuerdos else
                   "" if publicar else " · quedó en Revisión"))
     with _mutex:
@@ -520,11 +521,24 @@ def _leer_cola(terminos: list) -> None:
 
 
 _PERMITIDOS = {"lista": ANIOS_POR_DEFECTO}
+_SIN_REV = {"lista": []}
+
+
+def temas_sin_revision(terminos: list) -> list[str]:
+    """Temas o subtemas cuyos acuerdos se publican sin aprobación (configurable en Revisión)."""
+    import json
+    import tesauro as tz
+    try:
+        v = json.loads(almacen.leer_config("temas_sin_revision") or "null")
+    except Exception:
+        v = None
+    return v if v is not None else tz.sin_revision_por_defecto(terminos)
 
 
 def _trabajar(terminos: list) -> None:
     with _candado:
         _PERMITIDOS["lista"] = anios_permitidos()
+        _SIN_REV["lista"] = temas_sin_revision(terminos)
         ESTADO["sin_cuota"] = False
         for _vuelta in range(20):  # mientras sigan llegando actas nuevas, se siguen procesando
             _preparar_temporales()

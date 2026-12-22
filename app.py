@@ -3524,17 +3524,42 @@ def _rev_elegir(acta_id: str):
     st.session_state["rev_sel"] = acta_id
 
 
+def config_sin_revision():
+    """Qué temas o subtemas se publican sin aprobación."""
+    actuales = cola.temas_sin_revision(terminos)
+    etiquetas = [t.etiqueta for t in terminos if t.tema != tz.TRAMITE]
+    resumen = ", ".join(actuales[:3]) + (f" y {len(actuales) - 3} más" if len(actuales) > 3 else "")
+    with st.expander("Se publican sin revisión: rutina (actas y orden del día)" + (f", {resumen}" if actuales else ""),
+                     icon=":material/rule:"):
+        st.caption("Los acuerdos de estos temas no necesitan aprobación. Si un acta solo tiene acuerdos de este tipo, "
+                   "se publica sola; si tiene otros, solo se revisan los demás. Los de rutina (aprobación de actas y "
+                   "orden del día) nunca necesitan revisión.")
+        if not puede("usuarios"):
+            st.caption("Solo un Administrador puede cambiarlos.")
+            return
+        elegidos = st.multiselect("Temas o subtemas", etiquetas, default=[x for x in actuales if x in etiquetas],
+                                  key="sin_rev_sel", placeholder="Escoja temas o subtemas")
+        if sorted(elegidos) != sorted(x for x in actuales if x in etiquetas):
+            if st.button("Guardar", key="sin_rev_guardar", type="primary"):
+                almacen.guardar_config("temas_sin_revision", json.dumps(elegidos, ensure_ascii=False))
+                almacen.registrar(quien(), "Cambió los temas que no necesitan revisión", "; ".join(elegidos) or "ninguno")
+                st.rerun()
+
+
 def publicar_pendientes_sin_acuerdos() -> int:
     """Las actas pendientes sin acuerdos, o solo con acuerdos de rutina (aprobar actas, orden del día), se publican
     solas: no hay nada que revisar."""
     if PENDIENTES.empty:
         return 0
-    de_fondo = df_todos[df_todos.tema != tz.TRAMITE].groupby("acta_id").size()
+    sin_rev = cola.temas_sin_revision(terminos)
+    D = df_todos[df_todos.acta_id.isin(PENDIENTES.id)]
+    de_fondo = D[~D.apply(lambda r: tz.no_requiere_revision(r.tema, r.subtema, r.titulo, sin_rev), axis=1)] \
+        .groupby("acta_id").size() if len(D) else pd.Series(dtype=int)
     vacias = PENDIENTES[PENDIENTES.id.map(lambda i: int(de_fondo.get(i, 0)) == 0)]
     for a in vacias.itertuples():
         almacen.aprobar_acta(a.id, "automático")
         almacen.registrar("automático", "Publicó acta sin acuerdos de fondo",
-                          f"{a.archivo} · {a.canton} · {int(a.n_acuerdos or 0)} acuerdos de rutina")
+                          f"{a.archivo} · {a.canton} · {int(a.n_acuerdos or 0)} acuerdos que no necesitan revisión")
     return len(vacias)
 
 
@@ -3542,10 +3567,10 @@ def seccion_revision():
     """Bandeja de revisión: actas pendientes a la izquierda y el acta abierta a la derecha."""
     n_vacias = publicar_pendientes_sin_acuerdos()
     if n_vacias:
-        st.toast(f"Se publicaron {n_vacias} acta(s) sin acuerdos o solo con acuerdos de rutina, que no necesitaban "
-                 "revisión.",
+        st.toast(f"Se publicaron {n_vacias} acta(s) sin acuerdos o solo con acuerdos que no necesitan revisión.",
                  icon=":material/task_alt:")
         st.rerun()
+    config_sin_revision()
     if PENDIENTES.empty:
         st.success("No hay actas pendientes de revisión.", icon=":material/task_alt:")
         return
@@ -3565,7 +3590,10 @@ def seccion_revision():
     if st.session_state.get("rev_sel") not in ids:
         st.session_state["rev_sel"] = ids[0]
     sel = st.session_state["rev_sel"]
-    n_acu = df_todos[df_todos.tema != tz.TRAMITE].groupby("acta_id").size()  # solo los que hay que revisar
+    sin_rev = cola.temas_sin_revision(terminos)
+    _D = df_todos[df_todos.acta_id.isin(pend.id)]
+    n_acu = (_D[~_D.apply(lambda r: tz.no_requiere_revision(r.tema, r.subtema, r.titulo, sin_rev), axis=1)]
+             .groupby("acta_id").size() if len(_D) else pd.Series(dtype=int))  # solo los que hay que revisar
 
     col_q, col_a = st.columns([1, 3], gap="medium")
     with col_q, st.container(key="rev_cola", gap="small"):
@@ -3619,12 +3647,16 @@ def seccion_revision():
 
         opciones_t = [tz.SIN_CLASIFICAR] + [t.etiqueta for t in terminos]
         clasif = {}
-        rutina = ac[ac.tema == tz.TRAMITE]
-        ac = ac[ac.tema != tz.TRAMITE]
+        mask_sr = ac.apply(lambda r: tz.no_requiere_revision(r.tema, r.subtema, r.titulo, sin_rev), axis=1) \
+            if len(ac) else pd.Series(dtype=bool)
+        rutina = ac[mask_sr] if len(ac) else ac
+        ac = ac[~mask_sr] if len(ac) else ac
         if len(rutina):
-            with st.expander(f"{plural(len(rutina), 'acuerdo de rutina', 'acuerdos de rutina')} (aprobación de actas "
-                             "y orden del día) · no necesitan revisión", icon=":material/done_all:"):
-                st.markdown("\n".join(f"- {esc(r.titulo)}" for r in rutina.itertuples()))
+            with st.expander(f"{plural(len(rutina), 'acuerdo no necesita', 'acuerdos no necesitan')} revisión "
+                             "(rutina, nombramientos u otros temas configurados)", icon=":material/done_all:"):
+                st.markdown("\n".join(f"- {esc(r.titulo)} · <span style='color:{GRIS_TEXTO}'>{esc(r.tema)}"
+                                       f"{' › ' + esc(r.subtema) if r.subtema else ''}</span>"
+                                       for r in rutina.itertuples()), unsafe_allow_html=True)
         for r in ac.itertuples():
             actual = tz.SIN_CLASIFICAR if r.tema == tz.SIN_CLASIFICAR else (
                 f"{r.tema} > {r.subtema}" if r.subtema else r.tema)

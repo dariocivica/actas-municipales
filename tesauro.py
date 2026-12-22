@@ -222,3 +222,16 @@ def agregar_sinonimo(texto: str, tema: str, sub: str, palabra: str) -> str:
         sins = list(x.sinonimos) + ([palabra] if (norm(x.tema), norm(x.subtema)) == (norm(tema), norm(sub)) else [])
         nuevos.append(f"{x.tema} > {x.subtema} | {'; '.join(sins)}")
     return "\n".join(nuevos)
+
+
+def sin_revision_por_defecto(terminos: list) -> list[str]:
+    """Subtemas que, por defecto, no necesitan aprobación: los de nombramientos."""
+    return [x.etiqueta for x in terminos if "nombramiento" in norm(x.subtema) or "nombramiento" in norm(x.tema)]
+
+
+def no_requiere_revision(tema: str, subtema: str, titulo: str, lista: list[str]) -> bool:
+    """¿Este acuerdo se publica sin aprobación? Los de rutina siempre; los demás si su tema o subtema está en la lista."""
+    if tema == TRAMITE or tramite_de(titulo or ""):
+        return True
+    etiqueta = f"{tema} > {subtema}" if subtema else tema
+    return etiqueta in lista or tema in lista
