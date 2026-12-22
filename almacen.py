@@ -4,13 +4,15 @@
 - En su computadora: si no hay DATABASE_URL, usa un archivo SQLite en datos/actas.db.
 """
 import os
+import re
+import threading
 import time
 import uuid
 from functools import lru_cache
 from pathlib import Path
 
 import pandas as pd
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 
 from cantones import provincia_de
 
@@ -90,7 +92,41 @@ def motor():
                 con.execute(text(sql))
         except Exception:
             pass
+
+    @event.listens_for(eng, "after_cursor_execute")
+    def _al_escribir(conn, cursor, statement, *args):
+        m = _ESCRITURA.match(statement or "")
+        if m:
+            _VERSION[m.group(1).lower()] = _VERSION.get(m.group(1).lower(), 0) + 1
     return eng
+
+
+# ------------------------------------------------------------------ Memoria de las tablas grandes
+# Antes, cada clic descargaba TODOS los acuerdos, actas y asistencias desde la base de datos. Ahora se guardan
+# en memoria y solo se vuelven a descargar cuando algo cambia en esa tabla (o, por seguridad, cada 10 minutos).
+_ESCRITURA = re.compile(r"\s*(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+(acuerdos|actas|asistencia)\b", re.I)
+_VERSION: dict = {}
+_MEMORIA: dict = {}
+_CANDADO = threading.Lock()
+VIGENCIA = 600
+
+
+def _en_memoria(tabla: str, cargar):
+    motor()  # asegura que el detector de cambios esté activo
+    ver = _VERSION.get(tabla, 0)
+    with _CANDADO:
+        guardado = _MEMORIA.get(tabla)
+        if guardado and guardado[0] == ver and time.time() - guardado[1] < VIGENCIA:
+            return guardado[2].copy()
+    df = cargar()
+    with _CANDADO:
+        _MEMORIA[tabla] = (ver, time.time(), df)
+    return df.copy()
+
+
+def olvidar_memoria() -> None:
+    with _CANDADO:
+        _MEMORIA.clear()
 
 
 def es_nube() -> bool:
@@ -147,6 +183,10 @@ def guardar_asistencia(acta_id: str, personas: list[dict], acta: dict | None = N
 
 
 def asistencia_df() -> pd.DataFrame:
+    return _en_memoria("asistencia", _asistencia_df)
+
+
+def _asistencia_df() -> pd.DataFrame:
     with motor().connect() as con:
         d = pd.read_sql_query(text("SELECT * FROM asistencia"), con)
     for col in ("canton", "fecha", "sesion", "nombre", "cargo", "nota", "estado", "sustituye_a"):
@@ -155,6 +195,10 @@ def asistencia_df() -> pd.DataFrame:
 
 
 def acuerdos_df() -> pd.DataFrame:
+    return _en_memoria("acuerdos", _acuerdos_df)
+
+
+def _acuerdos_df() -> pd.DataFrame:
     with motor().connect() as con:
         df = pd.read_sql_query(text("SELECT * FROM acuerdos"), con)
     for col in ("fecha", "sesion", "numero", "titulo", "texto", "tema", "subtema", "votacion", "canton", "provincia"):
@@ -166,6 +210,10 @@ def acuerdos_df() -> pd.DataFrame:
 
 
 def actas_df() -> pd.DataFrame:
+    return _en_memoria("actas", _actas_df)
+
+
+def _actas_df() -> pd.DataFrame:
     with motor().connect() as con:
         d = pd.read_sql_query(text("SELECT * FROM actas ORDER BY creado DESC"), con)
     for col in ("estado", "huella", "subido_por", "revisado_por"):
