@@ -397,3 +397,54 @@ def reclasificar(acuerdos: list[dict], terminos: list, avance=None, lote: int = 
             tema, sub = tz.validar(terminos, item.get("tema", ""), item.get("subtema", ""))
             salida.append((a["id"], tema, sub))
     return salida
+
+
+PROMPT_CONFIANZA = """Eres analista de acuerdos municipales de Costa Rica.
+Cada acuerdo de la lista ya tiene un tema y un subtema de este tesauro. Para cada uno, di si esa clasificación
+es claramente correcta ("alta") o si es dudosa o hay otra mejor ("baja").
+TESAURO:
+{tesauro}
+
+ACUERDOS (número | título | texto | clasificación actual):
+{lista}
+
+Responde SOLO con JSON con esta forma, un elemento por acuerdo y con el mismo número:
+{{"r": [{{"n": 1, "confianza": "alta o baja"}}]}}
+"""
+
+
+def evaluar_confianza(acuerdos: list[dict], terminos: list, avance=None, lote: int = 25) -> dict:
+    """Para acuerdos ya clasificados [{'id','titulo','texto','tema','subtema'}] devuelve {id: 'alta'|'baja'}.
+    Primero, sin IA: si las palabras clave del tesauro llevan al mismo subtema, es 'alta'. El resto se le pregunta
+    a la IA en grupos (una consulta por grupo)."""
+    avance = avance or (lambda msg, p: None)
+    salida, resto = {}, []
+    for a in acuerdos:
+        if a["tema"] == tz.SIN_CLASIFICAR:
+            salida[a["id"]] = "baja"
+            continue
+        t, s, puntos = tz.clasificar_por_palabras(terminos, f"{a['titulo']} {a['texto']}")
+        if puntos and tz.norm(t) == tz.norm(a["tema"]) and tz.norm(s) == tz.norm(a["subtema"]):
+            salida[a["id"]] = "alta"
+        else:
+            resto.append(a)
+    avance(f"{len(salida)} resueltos con las palabras clave del tesauro", 0.05)
+    lista_tesauro = tz.para_prompt(terminos)
+    for k in range(0, len(resto), lote):
+        grupo = resto[k:k + lote]
+        avance(f"La IA está revisando {k + len(grupo)} de {len(resto)} acuerdos",
+               0.05 + 0.95 * (k + len(grupo)) / len(resto))
+        lista = "\n".join(f"{n} | {a['titulo']} | {str(a['texto'])[:500]} | {a['tema']} > {a['subtema']}"
+                          for n, a in enumerate(grupo, start=1))
+        try:
+            r = ia.preguntar_json(PROMPT_CONFIANZA.format(tesauro=lista_tesauro, lista=lista))
+        except ia.CuotaAgotada:  # se devuelve lo que alcanzó; el resto queda para otro día
+            salida["__sin_cuota__"] = "si"
+            break
+        for item in r.get("r") or []:
+            try:
+                a = grupo[int(item.get("n")) - 1]
+            except (TypeError, ValueError, IndexError):
+                continue
+            salida[a["id"]] = "alta" if str(item.get("confianza", "")).lower().startswith("alta") else "baja"
+    return salida

@@ -3524,6 +3524,50 @@ def _rev_elegir(acta_id: str):
     st.session_state["rev_sel"] = acta_id
 
 
+def calcular_confianza_pendientes(D, sin_rev: list):
+    """Para acuerdos pendientes que se leyeron antes de que existiera la «seguridad de la IA»."""
+    if D.empty or "confianza" not in D:
+        return
+    falta = D[(D.confianza == "") & ~D.manual.astype(bool)]
+    falta = falta[~falta.apply(lambda r: tz.no_requiere_revision(r.tema, r.subtema, r.titulo, sin_rev), axis=1)] \
+        if len(falta) else falta
+    if falta.empty:
+        return
+    with st.container(border=True, key="conf_previa"):
+        c1, c2 = st.columns([3, 1.3], vertical_alignment="center")
+        c1.markdown(f"**{plural(len(falta), 'acuerdo pendiente se leyó', 'acuerdos pendientes se leyeron')} antes de "
+                    "que la IA indicara su seguridad**, así que se muestran todos.  \n"
+                    f"<span style='color:{GRIS_TEXTO};font-size:13px'>Puede calcularla ahora: primero con las palabras "
+                    f"clave del tesauro (gratis) y el resto con la IA, "
+                    f"{'como máximo una consulta' if len(falta) <= 25 else f'unas {-(-len(falta) // 25)} consultas como máximo'}."
+                    "</span>", unsafe_allow_html=True)
+        if c2.button("Calcular seguridad", icon=":material/verified:", key="conf_calc", width="stretch",
+                     type="primary"):
+            barra = st.progress(0.0, text="Empezando…")
+            try:
+                res = extractor.evaluar_confianza(
+                    [dict(id=r.id, titulo=r.titulo, texto=r.texto, tema=r.tema, subtema=r.subtema)
+                     for r in falta.itertuples()], terminos, lambda m, p: barra.progress(min(p, 1.0), text=m))
+            except ia.CuotaAgotada:
+                st.warning("Se acabó la cuota de la IA de hoy. Lo que alcanzó a calcularse se guardó; el resto "
+                           "puede calcularlo mañana.", icon=":material/schedule:")
+                return
+            except ia.ErrorIA as e:
+                st.error(str(e))
+                return
+            sin_cuota = res.pop("__sin_cuota__", None)
+            if sin_cuota:
+                st.session_state["aviso_conf"] = True
+            almacen.guardar_confianza(res)
+            n_alta = sum(1 for v in res.values() if v == "alta")
+            almacen.registrar(quien(), "Calculó la seguridad de acuerdos pendientes",
+                              f"{len(res)} acuerdos · {n_alta} seguros")
+            st.toast(f"Listo: {n_alta} de {len(res)} acuerdos quedaron como seguros."
+                     + (" Se acabó la cuota de la IA: el resto puede calcularlo mañana." if sin_cuota else ""),
+                     icon=":material/verified:")
+            st.rerun()
+
+
 def config_sin_revision():
     """Qué temas o subtemas se publican sin aprobación."""
     actuales = cola.temas_sin_revision(terminos)
@@ -3592,6 +3636,7 @@ def seccion_revision():
     sel = st.session_state["rev_sel"]
     sin_rev = cola.temas_sin_revision(terminos)
     _D = df_todos[df_todos.acta_id.isin(pend.id)]
+    calcular_confianza_pendientes(_D, sin_rev)
     if len(_D):  # solo los que hay que revisar: ni de rutina, ni configurados, ni clasificados con seguridad
         _rev = _D[~_D.apply(lambda r: tz.no_requiere_revision(r.tema, r.subtema, r.titulo, sin_rev), axis=1)]
         _rev = _rev[~((_rev.get("confianza", "") == "alta") & (_rev.tema != tz.SIN_CLASIFICAR))]

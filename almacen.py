@@ -280,6 +280,15 @@ def borrar_eventos_antiguos(dias: int = 365) -> int:
         return r.rowcount or 0
 
 
+def guardar_confianza(valores: dict) -> None:
+    """valores: {id_acuerdo: 'alta' | 'baja'}"""
+    if not valores:
+        return
+    with motor().begin() as con:
+        con.execute(text("UPDATE acuerdos SET confianza=:c WHERE id=:i"),
+                    [dict(i=i, c=c) for i, c in valores.items()])
+
+
 def cambiar_tema(acuerdo_id: str, tema: str, subtema: str) -> None:
     """Corrección hecha a mano por una persona: queda marcada como manual."""
     with motor().begin() as con:
