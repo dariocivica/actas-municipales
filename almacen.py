@@ -11,6 +11,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
+import memoria  # noqa: F401  (ajustes de memoria antes de crear tablas)
 import pandas as pd
 from sqlalchemy import create_engine, event, text
 

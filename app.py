@@ -5,6 +5,7 @@ los clasifica con un tesauro propio y permite analizarlos por cantón.
 
 Ejecutar:  streamlit run app.py
 """
+import memoria  # primero: ajustes de memoria (antes de pandas y pyarrow)
 import html
 import io
 import base64
@@ -1700,12 +1701,12 @@ def bienvenida():
                     unsafe_allow_html=True)
 
 
-@st.cache_data(show_spinner=False, max_entries=200)
+@st.cache_data(show_spinner=False, max_entries=20)
 def imagen_historia(canton, provincia, n, sesiones, pct, temas_top, periodo, url):
     return tarjeta.generar(canton, provincia, n, sesiones, pct, list(temas_top), periodo, url)
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner=False, max_entries=20)
 def imagen_miniatura(png: bytes) -> bytes:
     im = Image.open(io.BytesIO(png))
     im.thumbnail((120, 214))
@@ -5309,7 +5310,10 @@ if CANTON_URL and not st.session_state.get("enlace_usado"):
     if navegacion is not PAGINA_CANTON:
         st.switch_page(PAGINA_CANTON, query_params={"canton": CANTON_URL})
 
-navegacion.run()
+try:
+    navegacion.run()
+finally:
+    memoria.liberar()
 
 if not puede("editar"):
     st.markdown("<style>@media (max-width: 640px) { [data-testid='stExpandSidebarButton'], "
