@@ -1,5 +1,6 @@
 """Lectura de actas y extracción de acuerdos."""
 import io
+import time
 import re
 from pathlib import Path
 
@@ -439,18 +440,41 @@ def evaluar_confianza(acuerdos: list[dict], terminos: list, avance=None, lote: i
                0.05 + 0.95 * (k + len(grupo)) / len(resto))
         lista = "\n".join(f"{n} | {a['titulo']} | {str(a['texto'])[:500]} | {a['tema']} > {a['subtema']}"
                           for n, a in enumerate(grupo, start=1))
-        try:
-            r = ia.preguntar_json(PROMPT_CONFIANZA.format(tesauro=lista_tesauro, lista=lista))
-        except ia.CuotaAgotada:  # se devuelve lo que alcanzó; el resto queda para otro día
+        r, cuota = None, False
+        for intento in range(2):  # si falla, se reintenta una vez
+            try:
+                r = ia.preguntar_json(PROMPT_CONFIANZA.format(tesauro=lista_tesauro, lista=lista))
+                break
+            except ia.CuotaAgotada:
+                cuota = True
+                break
+            except ia.ErrorIA:
+                if intento == 0:
+                    time.sleep(15)
+        if cuota:  # se devuelve lo que alcanzó; el resto queda para otro día
             salida["__sin_cuota__"] = "si"
             break
+        # La IA a veces responde {"r": [...]}, a veces la lista sola, a veces otra clave
+        if isinstance(r, dict):
+            items = r.get("r")
+            if not isinstance(items, list):
+                items = next((v for v in r.values() if isinstance(v, list)), [])
+        elif isinstance(r, list):
+            items = r
+        else:
+            items = []
         nuevos = {}
-        for item in r.get("r") or []:
+        for pos, item in enumerate(items, start=1):
+            if not isinstance(item, dict):
+                continue
             try:
-                a = grupo[int(item.get("n")) - 1]
+                a = grupo[int(item.get("n", pos)) - 1]
             except (TypeError, ValueError, IndexError):
                 continue
             nuevos[a["id"]] = "alta" if str(item.get("confianza", "")).lower().startswith("alta") else "baja"
+        # Lo que la IA no contestó queda como dudoso (se revisa a mano), para que la tanda avance
+        for a in grupo:
+            nuevos.setdefault(a["id"], "baja")
         if nuevos:
             guardar(nuevos)  # cada grupo queda guardado apenas la IA responde
             salida.update(nuevos)
