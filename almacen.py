@@ -119,6 +119,7 @@ _VERSION_PERSONA: dict = {}  # solo los que hace una persona desde la página (a
 _MEMORIA: dict = {}
 _DERIVADOS: dict = {}
 _CARGAS = [0]
+_FALLOS_PARCHE: list = []
 _CANDADO = threading.Lock()
 VIGENCIA = 600
 # Lo que cambia en segundo plano (la IA leyendo actas o calculando la seguridad) se refleja como mucho cada
@@ -151,6 +152,43 @@ def derivado(nombre: str, tablas: tuple, calcular):
     with _CANDADO:
         _DERIVADOS[nombre] = (clave, res)
     return tuple(x.copy() for x in res)
+
+
+def _versiones(*tablas) -> dict:
+    return {t: _VERSION.get(t, 0) for t in tablas}
+
+
+def _parchar(tabla: str, antes: dict, cambiar) -> None:
+    """Después de un cambio hecho por una persona, se corrige la copia en memoria en vez de descargar todo otra vez.
+    «antes»: versiones de las tablas justo antes de escribir; «cambiar(df)» devuelve la tabla corregida."""
+    with _CANDADO:
+        g = _MEMORIA.get(tabla)
+        if not g:
+            return
+        propios = _VERSION.get(tabla, 0) - antes.get(tabla, 0)
+        try:
+            df = cambiar(g[3].copy())
+        except Exception:
+            _MEMORIA.pop(tabla, None)  # si algo falla, se descarga de nuevo la próxima vez
+            _FALLOS_PARCHE.append(tabla)
+            return
+        _CARGAS[0] += 1
+        # si había cambios del segundo plano pendientes, se siguen notando (no se marcan como vistos)
+        _MEMORIA[tabla] = (g[0] + propios, _VERSION_PERSONA.get(tabla, 0), g[2], df, _CARGAS[0])
+
+
+# Bitácora y datos de aprendizaje: se anotan en segundo plano para no hacer esperar a la persona
+from concurrent.futures import ThreadPoolExecutor as _Ejecutor
+_FONDO = _Ejecutor(max_workers=1, thread_name_prefix="anotador")
+
+
+def en_segundo_plano(funcion, *args, **kwargs) -> None:
+    def correr():
+        try:
+            funcion(*args, **kwargs)
+        except Exception:
+            pass
+    _FONDO.submit(correr)
 
 
 def olvidar_memoria() -> None:
@@ -297,19 +335,35 @@ def acta_por_url(url: str):
 
 
 def aprobar_acta(acta_id: str, usuario: str) -> None:
+    antes, ahora = _versiones("actas"), time.time()
     with motor().begin() as con:
         con.execute(text("UPDATE actas SET estado='publicada', revisado_por=:u, revisado_en=:t WHERE id=:id"),
-                    dict(u=usuario, t=time.time(), id=acta_id))
+                    dict(u=usuario, t=ahora, id=acta_id))
+
+    def cambiar(d):
+        m = d.id == acta_id
+        d.loc[m, "estado"] = "publicada"
+        if "revisado_por" in d:
+            d.loc[m, "revisado_por"] = usuario
+        return d
+    _parchar("actas", antes, cambiar)
 
 
 def borrar_acuerdos(ids: list[str], acta_id: str) -> None:
     """Quita acuerdos mal detectados y actualiza el conteo del acta."""
     if not ids:
         return
+    antes = _versiones("acuerdos", "actas")
     with motor().begin() as con:
         con.execute(text("DELETE FROM acuerdos WHERE id=:id"), [dict(id=i) for i in ids])
         n = con.execute(text("SELECT COUNT(*) FROM acuerdos WHERE acta_id=:a"), dict(a=acta_id)).scalar()
         con.execute(text("UPDATE actas SET n_acuerdos=:n WHERE id=:a"), dict(n=n, a=acta_id))
+    _parchar("acuerdos", antes, lambda d: d[~d.id.isin(ids)])
+
+    def contar(d):
+        d.loc[d.id == acta_id, "n_acuerdos"] = n
+        return d
+    _parchar("actas", antes, contar)
 
 
 def cambiar_sesion(acta_id: str, sesion: str, fecha: str | None = None) -> None:
@@ -322,8 +376,14 @@ def cambiar_sesion(acta_id: str, sesion: str, fecha: str | None = None) -> None:
 
 
 def cambiar_titulo(acuerdo_id: str, titulo: str) -> None:
+    antes = _versiones("acuerdos")
     with motor().begin() as con:
         con.execute(text("UPDATE acuerdos SET titulo=:t WHERE id=:id"), dict(t=titulo, id=acuerdo_id))
+
+    def cambiar(d):
+        d.loc[d.id == acuerdo_id, "titulo"] = titulo
+        return d
+    _parchar("acuerdos", antes, cambiar)
 
 
 def espacio_usado():
@@ -363,14 +423,27 @@ def guardar_confianza(valores: dict) -> None:
     """valores: {id_acuerdo: 'alta' | 'baja'}"""
     if not valores:
         return
+    antes = _versiones("acuerdos")
     with motor().begin() as con:
         con.execute(text("UPDATE acuerdos SET confianza=:c WHERE id=:i"),
                     [dict(i=i, c=c) for i, c in valores.items()])
 
+    def cambiar(d):
+        m = d.id.isin(valores.keys())
+        d.loc[m, "confianza"] = d.loc[m, "id"].map(valores)
+        return d
+    _parchar("acuerdos", antes, cambiar)
+
 
 def marcar_muestra(acta_id: str, valor: int = 1) -> None:
+    antes = _versiones("actas")
     with motor().begin() as con:
         con.execute(text("UPDATE actas SET muestra=:m WHERE id=:id"), dict(m=valor, id=acta_id))
+
+    def cambiar(d):
+        d.loc[d.id == acta_id, "muestra"] = valor
+        return d
+    _parchar("actas", antes, cambiar)
 
 
 def _anotar_revision(con, acuerdo_id: str, tema: str | None, subtema: str | None, quien: str) -> None:
@@ -386,28 +459,80 @@ def _anotar_revision(con, acuerdo_id: str, tema: str | None, subtema: str | None
                      q=quien, c=time.time()))
 
 
+def _revision_desde_memoria(acuerdo_id: str):
+    """(titulo, tema, subtema, manual) del acuerdo según la copia en memoria, si la hay."""
+    with _CANDADO:
+        g = _MEMORIA.get("acuerdos")
+        if not g:
+            return None
+        f = g[3][g[3].id == acuerdo_id]
+    if f.empty:
+        return None
+    x = f.iloc[0]
+    return (x.titulo, x.tema, x.subtema, int(x.get("manual", 0) or 0))
+
+
+def _insertar_revision(filas: list[dict]) -> None:
+    if not filas:
+        return
+    with motor().begin() as con:
+        con.execute(text("INSERT INTO correcciones (id, acuerdo_id, titulo, tema_ia, subtema_ia, tema, subtema, quien, "
+                         "creado) VALUES (:i, :a, :ti, :t1, :s1, :t2, :s2, :q, :c)"), filas)
+
+
+def _fila_revision(acuerdo_id, previo, tema, subtema, quien) -> dict | None:
+    if not previo or int(previo[3] or 0) == 1:
+        return None
+    return dict(i=uuid.uuid4().hex, a=acuerdo_id, ti=previo[0] or "", t1=previo[1] or "", s1=previo[2] or "",
+                t2=previo[1] if tema is None else tema, s2=previo[2] if subtema is None else subtema,
+                q=quien, c=time.time())
+
+
+def _marcar_manual(antes: dict, ids: list, tema=None, subtema=None) -> None:
+    def cambiar(d):
+        m = d.id.isin(ids)
+        if tema is not None:
+            d.loc[m, "tema"] = tema
+            d.loc[m, "subtema"] = subtema
+        d.loc[m, "manual"] = True if d["manual"].dtype == bool else 1
+        d.loc[m, "confianza"] = "alta"
+        return d
+    _parchar("acuerdos", antes, cambiar)
+
+
 def confirmar_acuerdo(acuerdo_id: str, quien: str = "") -> None:
     """Una persona confirmó que el tema que puso la IA está bien."""
+    previo, antes = _revision_desde_memoria(acuerdo_id), _versiones("acuerdos")
     with motor().begin() as con:
-        _anotar_revision(con, acuerdo_id, None, None, quien)
+        if previo is None:
+            _anotar_revision(con, acuerdo_id, None, None, quien)
         con.execute(text("UPDATE acuerdos SET confianza='alta', manual=1 WHERE id=:id"), dict(id=acuerdo_id))
+    fila = _fila_revision(acuerdo_id, previo, None, None, quien)
+    if fila:
+        en_segundo_plano(_insertar_revision, [fila])
+    _marcar_manual(antes, [acuerdo_id])
 
 
 def confirmar_acuerdos(ids: list[str], quien: str = "") -> None:
-    """Acuerdos que una persona vio y aprobó sin cambiar (cuentan como aciertos de la IA)."""
+    """Acuerdos que una persona vio y aprobó sin cambiar (cuentan como aciertos de la IA). Se anota en segundo plano."""
     if not ids:
         return
-    with motor().begin() as con:
-        for i in ids:
-            _anotar_revision(con, i, None, None, quien)
+    filas = [f for f in (_fila_revision(i, _revision_desde_memoria(i), None, None, quien) for i in ids) if f]
+    en_segundo_plano(_insertar_revision, filas)
 
 
 def cambiar_tema(acuerdo_id: str, tema: str, subtema: str, quien: str = "") -> None:
     """Corrección hecha a mano por una persona: queda marcada como manual."""
+    previo, antes = _revision_desde_memoria(acuerdo_id), _versiones("acuerdos")
     with motor().begin() as con:
-        _anotar_revision(con, acuerdo_id, tema, subtema, quien)
+        if previo is None:
+            _anotar_revision(con, acuerdo_id, tema, subtema, quien)
         con.execute(text("UPDATE acuerdos SET tema=:t, subtema=:s, manual=1, confianza='alta' WHERE id=:id"),
                     dict(t=tema, s=subtema, id=acuerdo_id))
+    fila = _fila_revision(acuerdo_id, previo, tema, subtema, quien)
+    if fila:
+        en_segundo_plano(_insertar_revision, [fila])
+    _marcar_manual(antes, [acuerdo_id], tema, subtema)
 
 
 def hay_confianza_pendiente() -> bool:
@@ -450,10 +575,14 @@ def reclasificar(cambios: list[tuple[str, str, str]]) -> None:
 
 
 def borrar_acta(acta_id: str) -> None:
+    antes = _versiones("acuerdos", "asistencia", "actas")
     with motor().begin() as con:
         con.execute(text("DELETE FROM acuerdos WHERE acta_id=:id"), dict(id=acta_id))
         con.execute(text("DELETE FROM asistencia WHERE acta_id=:id"), dict(id=acta_id))
         con.execute(text("DELETE FROM actas WHERE id=:id"), dict(id=acta_id))
+    _parchar("acuerdos", antes, lambda d: d[d.acta_id != acta_id])
+    _parchar("asistencia", antes, lambda d: d[d.acta_id != acta_id])
+    _parchar("actas", antes, lambda d: d[d.id != acta_id])
 
 
 _CONFIG = {"t": 0.0, "datos": {}}
@@ -640,11 +769,15 @@ def borrar_usuario(usuario: str) -> None:
 
 
 def registrar(usuario: str, accion: str, detalle: str = "") -> None:
-    """Anota una acción en la bitácora. Nunca detiene la aplicación si falla."""
+    """Anota una acción en la bitácora, en segundo plano. Nunca detiene la aplicación si falla."""
+    en_segundo_plano(_registrar, usuario, accion, detalle, time.time())
+
+
+def _registrar(usuario: str, accion: str, detalle: str = "", momento: float | None = None) -> None:
     try:
         with motor().begin() as con:
             con.execute(text("INSERT INTO bitacora (id, momento, usuario, accion, detalle) VALUES (:i, :m, :u, :a, :d)"),
-                        dict(i=uuid.uuid4().hex, m=time.time(), u=usuario, a=accion, d=str(detalle)[:500]))
+                        dict(i=uuid.uuid4().hex, m=momento or time.time(), u=usuario, a=accion, d=str(detalle)[:500]))
     except Exception:
         pass
 
