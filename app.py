@@ -3592,13 +3592,17 @@ def seccion_revision():
     sel = st.session_state["rev_sel"]
     sin_rev = cola.temas_sin_revision(terminos)
     _D = df_todos[df_todos.acta_id.isin(pend.id)]
-    n_acu = (_D[~_D.apply(lambda r: tz.no_requiere_revision(r.tema, r.subtema, r.titulo, sin_rev), axis=1)]
-             .groupby("acta_id").size() if len(_D) else pd.Series(dtype=int))  # solo los que hay que revisar
+    if len(_D):  # solo los que hay que revisar: ni de rutina, ni configurados, ni clasificados con seguridad
+        _rev = _D[~_D.apply(lambda r: tz.no_requiere_revision(r.tema, r.subtema, r.titulo, sin_rev), axis=1)]
+        _rev = _rev[~((_rev.get("confianza", "") == "alta") & (_rev.tema != tz.SIN_CLASIFICAR))]
+        n_acu = _rev.groupby("acta_id").size()
+    else:
+        n_acu = pd.Series(dtype=int)
 
     col_q, col_a = st.columns([1, 3], gap="medium")
     with col_q, st.container(key="rev_cola", gap="small"):
         for a in pend.itertuples():
-            alerta = " ⚠" if (n_acu.get(a.id, 0) == 0 or not a.fecha or not a.canton) else ""
+            alerta = " ⚠" if (int(a.n_acuerdos or 0) == 0 or not a.fecha or not a.canton) else ""
             etq = (f"**{a.canton or 'Sin cantón'}** · {a.sesion or 's. n.'}  \n"
                    f"{fecha_palabras(a.fecha) if a.fecha else 'sin fecha'} · {n_acu.get(a.id, 0)} por revisar{alerta}")
             st.button(etq, key=f"revq_{a.id}" + ("_on" if a.id == sel else ""), on_click=_rev_elegir,
@@ -3651,6 +3655,20 @@ def seccion_revision():
             if len(ac) else pd.Series(dtype=bool)
         rutina = ac[mask_sr] if len(ac) else ac
         ac = ac[~mask_sr] if len(ac) else ac
+        # Acuerdos que la IA clasificó con seguridad: quedan plegados; solo se revisan los dudosos
+        ver_todos = st.session_state.get(f"rev_todos_{a.id}", False)
+        seguros = ac[(ac.get("confianza", "") == "alta") & (ac.tema != tz.SIN_CLASIFICAR)] if len(ac) else ac
+        if len(seguros) and not ver_todos:
+            ac = ac[~ac.id.isin(seguros.id)]
+        if len(seguros):
+            with st.expander(f"{plural(len(seguros), 'acuerdo clasificado', 'acuerdos clasificados')} con seguridad por "
+                             "la IA" + (" · se muestran abajo para editar" if ver_todos else
+                                        " · no necesita revisión" if len(seguros) == 1 else " · no necesitan revisión"),
+                             icon=":material/verified:"):
+                st.markdown("\n".join(f"- {esc(r.titulo)} · <span style='color:{GRIS_TEXTO}'>{esc(r.tema)}"
+                                       f"{' › ' + esc(r.subtema) if r.subtema else ''}</span>"
+                                       for r in seguros.itertuples()), unsafe_allow_html=True)
+                st.toggle("Mostrarlos también abajo para corregir alguno", key=f"rev_todos_{a.id}")
         if len(rutina):
             with st.expander(f"{plural(len(rutina), 'acuerdo no necesita', 'acuerdos no necesitan')} revisión "
                              "(rutina, nombramientos u otros temas configurados)", icon=":material/done_all:"):

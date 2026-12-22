@@ -18,6 +18,8 @@ correspondencia sin decisión ni comentarios de regidores.
 
 Clasifica cada acuerdo con UN tema y UN subtema de este tesauro, copiando los nombres exactos.
 Si ninguno aplica, usa tema "Sin clasificar" y subtema "".
+En "confianza" pon "alta" si el tema y el subtema son claramente los correctos, o "baja" si dudaste entre
+varios, si el acuerdo es ambiguo o si el texto del acta no se lee bien.
 TESAURO:
 {tesauro}
 {ejemplos}
@@ -27,8 +29,8 @@ Responde SOLO con JSON con esta forma:
 {{"canton": "", "sesion": "tipo y número, ej. Ordinaria 45-2026", "fecha": "AAAA-MM-DD o vacío",
   "acuerdos": [{{"numero": "", "titulo": "resumen claro de máximo 15 palabras",
                  "texto": "texto del acuerdo, resumido fielmente si pasa de 700 caracteres",
-                 "tema": "", "subtema": "", "votacion": "ej. unanimidad, 5 votos a favor",
-                 "firme": true}}]{campo_asistencia}}}
+                 "tema": "", "subtema": "", "confianza": "alta o baja",
+                 "votacion": "ej. unanimidad, 5 votos a favor", "firme": true}}]{campo_asistencia}}}
 Si el fragmento no tiene acuerdos, devuelve "acuerdos": [].
 
 TEXTO DEL ACTA:
@@ -258,7 +260,14 @@ def procesar_texto(nombre: str, texto: str, terminos: list, canton_dado: str = "
                 continue
             vistos.add(clave)
             tema, sub = tz.validar(terminos, a.get("tema", ""), a.get("subtema", ""))
+            # Dudoso si la IA lo dijo, si quedó sin clasificar o si el tema que propuso no estaba en el tesauro
+            propuesto = (str(a.get("tema") or "").strip(), str(a.get("subtema") or "").strip())
+            confianza = "alta" if (str(a.get("confianza") or "").strip().lower().startswith("alta")
+                                   and tema != tz.SIN_CLASIFICAR
+                                   and tz.norm(propuesto[0]) == tz.norm(tema)
+                                   and tz.norm(propuesto[1]) == tz.norm(sub)) else "baja"
             acuerdos.append({
+                "confianza": confianza,
                 "numero": str(a.get("numero") or ""),
                 "titulo": str(a.get("titulo") or "Acuerdo"),
                 "texto": str(a.get("texto") or ""),

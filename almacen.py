@@ -60,6 +60,8 @@ MIGRACIONES = ["ALTER TABLE acuerdos ADD COLUMN manual INTEGER DEFAULT 0",
                "ALTER TABLE actas ADD COLUMN revisado_en REAL",
                # Enlace al acta original publicada en línea (no se guarda el archivo, solo su dirección)
                "ALTER TABLE actas ADD COLUMN url TEXT",
+               # Seguridad de la IA al clasificar: "alta" o "baja" (en Revisión solo se muestran los dudosos)
+               "ALTER TABLE acuerdos ADD COLUMN confianza TEXT",
                "ALTER TABLE cola ADD COLUMN url TEXT"]
 
 
@@ -112,13 +114,14 @@ def guardar_acta(archivo: str, resultado: dict, subido_por: str = "", huella: st
                          por=subido_por, est=estado, hue=huella, url=url or ""))
         filas = [dict(id=uuid.uuid4().hex, acta_id=acta_id, canton=canton, prov=prov, fecha=resultado["fecha"],
                       sesion=resultado["sesion"], numero=a["numero"], titulo=a["titulo"], texto=a["texto"],
-                      tema=a["tema"], subtema=a["subtema"], votacion=a["votacion"], firme=int(a["firme"]))
+                      tema=a["tema"], subtema=a["subtema"], votacion=a["votacion"], firme=int(a["firme"]),
+                      confianza=a.get("confianza") or "")
                  for a in resultado["acuerdos"]]
         if filas:
             con.execute(text("""INSERT INTO acuerdos (id, acta_id, canton, provincia, fecha, sesion, numero,
-                                titulo, texto, tema, subtema, votacion, firme)
+                                titulo, texto, tema, subtema, votacion, firme, confianza)
                                 VALUES (:id, :acta_id, :canton, :prov, :fecha, :sesion, :numero, :titulo,
-                                :texto, :tema, :subtema, :votacion, :firme)"""), filas)
+                                :texto, :tema, :subtema, :votacion, :firme, :confianza)"""), filas)
     if resultado.get("asistencia"):
         guardar_asistencia(acta_id, resultado["asistencia"], dict(canton=canton, fecha=resultado["fecha"],
                                                                  sesion=resultado["sesion"]))
@@ -158,6 +161,7 @@ def acuerdos_df() -> pd.DataFrame:
         df[col] = df[col].fillna("").astype(str)
     df["firme"] = df["firme"].fillna(0).astype(int).astype(bool)
     df["manual"] = df["manual"].fillna(0).astype(int).astype(bool) if "manual" in df else False
+    df["confianza"] = df["confianza"].fillna("").astype(str) if "confianza" in df else ""
     return df
 
 
