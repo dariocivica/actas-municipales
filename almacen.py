@@ -103,36 +103,60 @@ def motor():
     def _al_escribir(conn, cursor, statement, *args):
         m = _ESCRITURA.match(statement or "")
         if m:
-            _VERSION[m.group(1).lower()] = _VERSION.get(m.group(1).lower(), 0) + 1
+            t = m.group(1).lower()
+            _VERSION[t] = _VERSION.get(t, 0) + 1
+            if threading.current_thread().name.startswith("ScriptRunner"):  # lo hizo una persona en la página
+                _VERSION_PERSONA[t] = _VERSION_PERSONA.get(t, 0) + 1
     return eng
 
 
 # ------------------------------------------------------------------ Memoria de las tablas grandes
 # Antes, cada clic descargaba TODOS los acuerdos, actas y asistencias desde la base de datos. Ahora se guardan
 # en memoria y solo se vuelven a descargar cuando algo cambia en esa tabla (o, por seguridad, cada 10 minutos).
-_ESCRITURA = re.compile(r"\s*(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+(acuerdos|actas|asistencia)\b", re.I)
-_VERSION: dict = {}
+_ESCRITURA = re.compile(r"\s*(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+(acuerdos|actas|asistencia|usuarios)\b", re.I)
+_VERSION: dict = {}          # todos los cambios
+_VERSION_PERSONA: dict = {}  # solo los que hace una persona desde la página (aprobar, corregir, borrar…)
 _MEMORIA: dict = {}
+_DERIVADOS: dict = {}
+_CARGAS = [0]
 _CANDADO = threading.Lock()
 VIGENCIA = 600
+# Lo que cambia en segundo plano (la IA leyendo actas o calculando la seguridad) se refleja como mucho cada
+# 2 minutos: antes, cada acta o grupo de acuerdos guardado obligaba a descargar todo de nuevo en el siguiente clic.
+ESPERA_SEGUNDO_PLANO = 120
 
 
-def _en_memoria(tabla: str, cargar):
+def _en_memoria(tabla: str, cargar, fresco: bool = False):
     motor()  # asegura que el detector de cambios esté activo
-    ver = _VERSION.get(tabla, 0)
+    ver, ver_p, ahora = _VERSION.get(tabla, 0), _VERSION_PERSONA.get(tabla, 0), time.time()
     with _CANDADO:
-        guardado = _MEMORIA.get(tabla)
-        if guardado and guardado[0] == ver and time.time() - guardado[1] < VIGENCIA:
-            return guardado[2].copy()
+        g = _MEMORIA.get(tabla)
+        if not fresco and g and g[1] == ver_p and ahora - g[2] < VIGENCIA and (g[0] == ver or ahora - g[2] < ESPERA_SEGUNDO_PLANO):
+            return g[3].copy()
     df = cargar()
     with _CANDADO:
-        _MEMORIA[tabla] = (ver, time.time(), df)
+        _CARGAS[0] += 1
+        _MEMORIA[tabla] = (ver, ver_p, time.time(), df, _CARGAS[0])
     return df.copy()
+
+
+def derivado(nombre: str, tablas: tuple, calcular):
+    """Guarda en memoria un cálculo hecho sobre las tablas grandes, hasta que alguna de ellas se vuelva a cargar."""
+    with _CANDADO:
+        clave = tuple(_MEMORIA[t][4] if t in _MEMORIA else None for t in tablas)
+        g = _DERIVADOS.get(nombre)
+        if g and g[0] == clave and None not in clave:
+            return tuple(x.copy() for x in g[1])
+    res = calcular()
+    with _CANDADO:
+        _DERIVADOS[nombre] = (clave, res)
+    return tuple(x.copy() for x in res)
 
 
 def olvidar_memoria() -> None:
     with _CANDADO:
         _MEMORIA.clear()
+        _DERIVADOS.clear()
 
 
 def es_nube() -> bool:
@@ -188,8 +212,8 @@ def guardar_asistencia(acta_id: str, personas: list[dict], acta: dict | None = N
     return len(filas)
 
 
-def asistencia_df() -> pd.DataFrame:
-    return _en_memoria("asistencia", _asistencia_df)
+def asistencia_df(fresco: bool = False) -> pd.DataFrame:
+    return _en_memoria("asistencia", _asistencia_df, fresco)
 
 
 def _asistencia_df() -> pd.DataFrame:
@@ -200,8 +224,8 @@ def _asistencia_df() -> pd.DataFrame:
     return d
 
 
-def acuerdos_df() -> pd.DataFrame:
-    return _en_memoria("acuerdos", _acuerdos_df)
+def acuerdos_df(fresco: bool = False) -> pd.DataFrame:
+    return _en_memoria("acuerdos", _acuerdos_df, fresco)
 
 
 def _acuerdos_df() -> pd.DataFrame:
@@ -215,8 +239,8 @@ def _acuerdos_df() -> pd.DataFrame:
     return df
 
 
-def actas_df() -> pd.DataFrame:
-    return _en_memoria("actas", _actas_df)
+def actas_df(fresco: bool = False) -> pd.DataFrame:
+    return _en_memoria("actas", _actas_df, fresco)
 
 
 def _actas_df() -> pd.DataFrame:
@@ -386,6 +410,14 @@ def cambiar_tema(acuerdo_id: str, tema: str, subtema: str, quien: str = "") -> N
                     dict(t=tema, s=subtema, id=acuerdo_id))
 
 
+def hay_confianza_pendiente() -> bool:
+    """¿Hay acuerdos de actas pendientes sin la seguridad de la IA? (consulta liviana)"""
+    with motor().connect() as con:
+        return con.execute(text("SELECT 1 FROM acuerdos a JOIN actas t ON t.id = a.acta_id WHERE t.estado = 'borrador' "
+                                "AND COALESCE(a.confianza, '') = '' AND COALESCE(a.manual, 0) = 0 LIMIT 1")
+                           ).fetchone() is not None
+
+
 def correcciones_df() -> pd.DataFrame:
     with motor().connect() as con:
         d = pd.read_sql_query(text("SELECT * FROM correcciones"), con)
@@ -424,16 +456,28 @@ def borrar_acta(acta_id: str) -> None:
         con.execute(text("DELETE FROM actas WHERE id=:id"), dict(id=acta_id))
 
 
+_CONFIG = {"t": 0.0, "datos": {}}
+
+
 def leer_config(clave: str):
+    """La configuración completa se lee de una vez y se guarda en memoria 1 minuto (antes: una consulta por dato)."""
+    with _CANDADO:
+        if time.time() - _CONFIG["t"] < 60:
+            return _CONFIG["datos"].get(clave)
     with motor().connect() as con:
-        fila = con.execute(text("SELECT valor FROM config WHERE clave=:c"), dict(c=clave)).fetchone()
-    return fila[0] if fila else None
+        filas = con.execute(text("SELECT clave, valor FROM config")).fetchall()
+    with _CANDADO:
+        _CONFIG["datos"] = {c: v for c, v in filas}
+        _CONFIG["t"] = time.time()
+        return _CONFIG["datos"].get(clave)
 
 
 def guardar_config(clave: str, valor: str) -> None:
     with motor().begin() as con:
         con.execute(text("DELETE FROM config WHERE clave=:c"), dict(c=clave))
         con.execute(text("INSERT INTO config (clave, valor) VALUES (:c, :v)"), dict(c=clave, v=valor))
+    with _CANDADO:
+        _CONFIG["datos"][clave] = valor
 
 
 # ---------- Usuarios y bitácora ----------
@@ -449,6 +493,10 @@ def _hash(clave: str, sal: str) -> str:
 
 
 def usuarios_df() -> pd.DataFrame:
+    return _en_memoria("usuarios", _usuarios_df)
+
+
+def _usuarios_df() -> pd.DataFrame:
     with motor().connect() as con:
         return pd.read_sql_query(text("SELECT usuario, nombre, rol, activo, creado, ultimo_ingreso FROM usuarios "
                                       "ORDER BY usuario"), con)

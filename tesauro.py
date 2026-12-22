@@ -8,6 +8,7 @@ Las líneas que empiezan con # son comentarios.
 from dataclasses import dataclass, field
 from pathlib import Path
 import csv
+import functools
 import re
 import io
 
@@ -68,6 +69,7 @@ _RE_NO_ACTAS = re.compile(r"recepcion|entrega|adjudic|compromiso|convenio|notari
 _RE_ORDEN = re.compile(r"\borden del dia\b|\bagenda (de la|del) sesion\b")
 
 
+@functools.lru_cache(maxsize=200000)
 def tramite_de(titulo: str) -> str:
     """Si el título es de puro trámite (aprobar actas, orden del día), devuelve el subtema; si no, ''."""
     n = norm(titulo or "")
@@ -245,6 +247,17 @@ def quitar_sinonimo(texto: str, tema: str, sub: str, palabra: str) -> str:
                                                and norm(w) == norm(palabra))]
         nuevos.append(f"{x.tema} > {x.subtema} | {'; '.join(sins)}")
     return "\n".join(nuevos)
+
+
+def no_requiere_serie(D, lista: list[str]):
+    """Lo mismo que no_requiere_revision, para una tabla completa de acuerdos (mucho más rápido)."""
+    import pandas as pd
+    if D is None or len(D) == 0:
+        return pd.Series([], dtype=bool)
+    tema, sub = D.tema.fillna(""), D.subtema.fillna("")
+    etiqueta = (tema + " > " + sub).where(sub != "", tema)
+    lista = set(lista or [])
+    return (tema == TRAMITE) | (D.titulo.fillna("").map(tramite_de) != "") | etiqueta.isin(lista) | tema.isin(lista)
 
 
 def sin_revision_por_defecto(terminos: list) -> list[str]:

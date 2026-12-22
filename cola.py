@@ -334,7 +334,7 @@ def buscar_actas_en_pagina(url_pagina: str) -> list[dict]:
         raise ValueError("Ese enlace es directamente un acta (un archivo). Use la opción «Pegar enlaces».")
     lista = _archivos_en_html(datos, r.url, tipo)
     try:
-        cargadas = set(almacen.actas_df().get("url", pd_vacio()).fillna(""))
+        cargadas = set(almacen.actas_df(fresco=True).get("url", pd_vacio()).fillna(""))
     except Exception:
         cargadas = set()
     try:
@@ -551,13 +551,14 @@ def temas_sin_revision(terminos: list) -> list[str]:
 # ------------------------------------------------------------------ Seguridad de las actas y publicación automática
 MUESTRA = 0.10  # de cada 10 actas seguras, 1 se aparta al azar para revisarla completa
 _pub_candado = threading.Lock()
+_ULTIMA_PUB = [0.0]
 
 
 def _no_requiere(D, sin_rev):
     import tesauro as tz
     if D.empty:
         return D.assign(_nr=False)["_nr"]
-    return D.apply(lambda r: tz.no_requiere_revision(r.tema, r.subtema, r.titulo, sin_rev), axis=1)
+    return tz.no_requiere_serie(D, sin_rev)
 
 
 def niveles(pend, D, actas_todas, sin_rev: list) -> dict:
@@ -571,7 +572,7 @@ def niveles(pend, D, actas_todas, sin_rev: list) -> dict:
         R = D[~_no_requiere(D, sin_rev)]
         conf = R["confianza"] if "confianza" in R else ""
         dud = R[(conf == "baja") | (R.tema == tz.SIN_CLASIFICAR)].groupby("acta_id").size()
-        sin_calc = R[(conf == "") & (R.tema != tz.SIN_CLASIFICAR)].groupby("acta_id").size()
+        sin_calc = R[~conf.isin(["alta", "baja"]) & (R.tema != tz.SIN_CLASIFICAR)].groupby("acta_id").size()
     else:
         dud = sin_calc = {}
     salida = {}
@@ -625,20 +626,23 @@ def resultado_muestra(acta: str, quien: str, con_error: bool, detalle: str = "")
         almacen.registrar(quien, "Muestra de control correcta", acta)
 
 
-def publicar_seguras(terminos: list) -> tuple[int, int]:
+def publicar_seguras(terminos: list, fresco: bool = False) -> tuple[int, int]:
     """Publica solas las actas seguras (si está activado y no está en pausa). De cada 10, aparta 1 al azar como
     muestra de control. Devuelve (publicadas, apartadas)."""
+    if not fresco and time.time() - _ULTIMA_PUB[0] < 60:  # desde la página, como mucho una vez por minuto
+        return 0, 0
+    _ULTIMA_PUB[0] = time.time()
     c = config_publicacion()
     if not c["activa"] or c["pausa"]:
         return 0, 0
     if not _pub_candado.acquire(blocking=False):
         return 0, 0
     try:
-        actas = almacen.actas_df()
+        actas = almacen.actas_df(fresco)
         pend = actas[actas.estado == "borrador"]
         if pend.empty:
             return 0, 0
-        niv = niveles(pend, almacen.acuerdos_df(), actas, temas_sin_revision(terminos))
+        niv = niveles(pend, almacen.acuerdos_df(fresco), actas, temas_sin_revision(terminos))
         publicadas = apartadas = 0
         for a in pend.itertuples():
             if niv[a.id][0] != "ok":
@@ -655,21 +659,28 @@ def publicar_seguras(terminos: list) -> tuple[int, int]:
         _pub_candado.release()
 
 
-def confianza_pendiente(terminos: list):
+def confianza_pendiente(terminos: list, fresco: bool = False):
     """Acuerdos de actas pendientes que todavía no tienen la seguridad de la IA."""
-    actas = almacen.actas_df()
+    actas = almacen.actas_df(fresco)
     pend = actas[actas.estado == "borrador"]
-    D = almacen.acuerdos_df()
-    D = D[D.acta_id.isin(pend.id) & (D.confianza == "") & ~D.manual.astype(bool)] if len(D) else D
+    D = almacen.acuerdos_df(fresco)
+    D = D[D.acta_id.isin(pend.id) & D.confianza.isin(["", "rutina"]) & ~D.manual.astype(bool)] if len(D) else D
     if D.empty:
         return D
-    return D[~_no_requiere(D, temas_sin_revision(terminos))]
+    nr = _no_requiere(D, temas_sin_revision(terminos))
+    rutina = D[nr & (D.confianza == "")]
+    if len(rutina):  # se marcan para no volver a revisarlos cada vez (no necesitan la seguridad de la IA)
+        try:
+            almacen.guardar_confianza({i: "rutina" for i in rutina.id})
+        except Exception:
+            pass
+    return D[~nr]
 
 
 def _calcular_confianza(terminos: list) -> None:
     """En segundo plano: calcula la seguridad de los acuerdos pendientes que no la tienen, de 500 en 500."""
     for _ in range(40):
-        falta = confianza_pendiente(terminos)
+        falta = confianza_pendiente(terminos, fresco=True)
         if falta.empty or ESTADO.get("sin_cuota"):
             break
         tanda = falta.sort_values(["acta_id", "numero"]).head(500)
@@ -686,7 +697,7 @@ def _calcular_confianza(terminos: list) -> None:
         if res:
             almacen.registrar("automático", "Calculó la seguridad de acuerdos pendientes",
                               f"{len(res)} acuerdos · {sum(1 for v in res.values() if v == 'alta')} seguros")
-        publicar_seguras(terminos)
+        publicar_seguras(terminos, fresco=True)
         if not res:
             break
     ESTADO["confianza"] = None
@@ -727,7 +738,7 @@ def _trabajar(terminos: list) -> None:
         except Exception as e:
             ESTADO["ultimo_error"] = f"Aprendizaje: {e}"
         try:
-            publicar_seguras(terminos)
+            publicar_seguras(terminos, fresco=True)
             if not ESTADO["sin_cuota"]:
                 _calcular_confianza(terminos)
             if ESTADO["sin_cuota"]:
@@ -759,7 +770,7 @@ def iniciar(terminos: list, forzar: bool = False) -> bool:
     try:
         hay_temp = not almacen.temporales_df().empty
         hay_cola = bool(almacen.cola_siguientes(1))
-        hay_conf = not confianza_pendiente(terminos).empty
+        hay_conf = almacen.hay_confianza_pendiente()
     except Exception:
         return False
     sin_cuota = (ahora < ESTADO["pausa_hasta"] or ia.cuota_agotada_hoy()) and not forzar

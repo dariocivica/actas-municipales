@@ -772,14 +772,41 @@ def texto_tesauro() -> str:
 
 
 # ------------------------------------------------------------------ Datos (con aviso amable si falla)
-try:
+def _preparar_datos():
+    """Descarga las tablas (desde la memoria si no cambiaron) y prepara lo que usa toda la página."""
     df_todos = almacen.acuerdos_df()
     actas_todas = almacen.actas_df()
-    if "url" not in actas_todas:
-        actas_todas["url"] = ""
-    actas_todas["url"] = actas_todas["url"].fillna("")
-    df_todos["url"] = df_todos.acta_id.map(actas_todas.set_index("id")["url"]).fillna("") if len(actas_todas) else ""
     asis_todos = almacen.asistencia_df()
+
+    def calcular():
+        d, a, s = df_todos, actas_todas, asis_todos
+        if "url" not in a:
+            a["url"] = ""
+        a["url"] = a["url"].fillna("")
+        d["url"] = d.acta_id.map(a.set_index("id")["url"]).fillna("") if len(a) else ""
+        estado = dict(zip(a.id, a.estado))
+        d["estado"] = d.acta_id.map(estado).fillna("publicada")
+        d["anio"] = d["fecha"].fillna("").str[:4]
+        # Acuerdos de puro trámite (aprobar actas, orden del día): se reconocen solos, también los ya guardados,
+        # salvo que alguien los haya clasificado a mano. No se muestran al público ni cuentan en los análisis.
+        if not d.empty:
+            sub_t = d.titulo.fillna("").map(tz.tramite_de)
+            manual = d["manual"].fillna(0).astype(int).astype(bool) if "manual" in d else False
+            es_t = (sub_t != "") & ~manual & (d.tema != tz.TRAMITE)
+            d.loc[es_t, "tema"] = tz.TRAMITE
+            d.loc[es_t, "subtema"] = sub_t[es_t]
+        # Asistencia: cantón, fecha y sesión se toman del acta
+        ai = a.set_index("id")
+        for c in ("canton", "fecha", "sesion"):
+            s[c] = s.acta_id.map(ai[c]).fillna(s[c]).astype(str)
+        s["estado_acta"] = s.acta_id.map(estado).fillna("publicada")
+        s["anio"] = s.fecha.str[:4]
+        return d, a, s
+    return almacen.derivado("datos_pagina", ("acuerdos", "actas", "asistencia"), calcular)
+
+
+try:
+    df_todos, actas_todas, asis_todos = _preparar_datos()
     try:
         IGNORADOS = set(json.loads(almacen.leer_config("control_ignorados") or "[]"))
     except (ValueError, TypeError):
@@ -802,25 +829,9 @@ except Exception as e:
 
 # Al público solo se le muestran los acuerdos de actas aprobadas (publicadas)
 ESTADO_ACTA = dict(zip(actas_todas.id, actas_todas.estado))
-df_todos["estado"] = df_todos.acta_id.map(ESTADO_ACTA).fillna("publicada")
-df_todos["anio"] = df_todos["fecha"].fillna("").str[:4]
-# Acuerdos de puro trámite (aprobar actas, orden del día): se reconocen solos, también los ya guardados,
-# salvo que alguien los haya clasificado a mano. No se muestran al público ni cuentan en los análisis.
-if not df_todos.empty:
-    _sub_t = df_todos.titulo.fillna("").map(tz.tramite_de)
-    _manual = df_todos["manual"].fillna(0).astype(int).astype(bool) if "manual" in df_todos else False
-    _es_t = (_sub_t != "") & ~_manual & (df_todos.tema != tz.TRAMITE)
-    df_todos.loc[_es_t, "tema"] = tz.TRAMITE
-    df_todos.loc[_es_t, "subtema"] = _sub_t[_es_t]
 TRAMITES = df_todos[(df_todos.estado == "publicada") & (df_todos.tema == tz.TRAMITE)]
 df = df_todos[(df_todos.estado == "publicada") & (df_todos.tema != tz.TRAMITE)].copy()
 PENDIENTES = actas_todas[actas_todas.estado == "borrador"]
-# Asistencia: cantón, fecha y sesión se toman del acta; al público solo la de actas publicadas
-_actas_i = actas_todas.set_index("id")
-for _c in ("canton", "fecha", "sesion"):
-    asis_todos[_c] = asis_todos.acta_id.map(_actas_i[_c]).fillna(asis_todos[_c]).astype(str)
-asis_todos["estado_acta"] = asis_todos.acta_id.map(ESTADO_ACTA).fillna("publicada")
-asis_todos["anio"] = asis_todos.fecha.str[:4]
 ASIS = asis_todos[asis_todos.estado_acta == "publicada"].copy()
 APP_URL = os.getenv("APP_URL", "https://acuerdosmunicipalescostarica.streamlit.app").rstrip("/")
 CANTON_URL = st.query_params.get("canton", "") or st.session_state.get("canton_enlace", "")
@@ -2529,101 +2540,105 @@ def pagina_canton():
             st.session_state["tab_canton"] = TAB_RES
         t_res, t_asis, t_acu = st.tabs([TAB_RES, TAB_ASIS, TAB_ACU], key="tab_canton", on_change="rerun")
         with t_res:
-            c1, c2 = st.columns([1.15, 1], gap="medium")
-            with c1, st.container(border=True, height="stretch"):
-                titulo_ayuda("Temas del cantón",
-                             "Cada bloque es un tema: mientras más grande, más acuerdos tomó el concejo sobre ese tema.")
-                fig_m, _ = mosaico_temas(P, alto=340)
-                st.plotly_chart(fig_m, width="stretch", config={"displayModeBar": False, "staticPlot": True},
-                                key="g_mosaico_canton")
-                nota_sin_clasificar(P)
-            with c2, st.container(border=True, height="stretch"):
-                titulo_ayuda("¿En qué se diferencia del país?",
-                             "Compara cuánto pesa cada tema en este cantón con el promedio de los demás cantones. "
-                             "Por ejemplo, «+27 puntos» quiere decir que ese tema ocupa 27 puntos porcentuales más "
-                             "de sus acuerdos que en el resto del país.")
-                comparacion_pais(P, resto)
-            with st.container(border=True):
-                titulo_ayuda("Subtemas",
-                             "Dentro de cada tema, en qué asuntos concretos decidió el concejo. La barra más larga es "
-                             "el subtema con más acuerdos de ese tema.")
-                tarjetas_subtemas(P, elegido)
-            with st.container(border=True):
-                titulo_ayuda("Acuerdos por mes",
-                             "Cuántos acuerdos tomó el concejo de este cantón cada mes. Con «Ver un tema» puede ver solo "
-                             "los acuerdos de un tema.")
-                linea_tiempo(P, "canton")
-            ultima_sesion(P, elegido)
+            if t_res.open:
+                c1, c2 = st.columns([1.15, 1], gap="medium")
+                with c1, st.container(border=True, height="stretch"):
+                    titulo_ayuda("Temas del cantón",
+                                 "Cada bloque es un tema: mientras más grande, más acuerdos tomó el concejo sobre ese tema.")
+                    fig_m, _ = mosaico_temas(P, alto=340)
+                    st.plotly_chart(fig_m, width="stretch", config={"displayModeBar": False, "staticPlot": True},
+                                    key="g_mosaico_canton")
+                    nota_sin_clasificar(P)
+                with c2, st.container(border=True, height="stretch"):
+                    titulo_ayuda("¿En qué se diferencia del país?",
+                                 "Compara cuánto pesa cada tema en este cantón con el promedio de los demás cantones. "
+                                 "Por ejemplo, «+27 puntos» quiere decir que ese tema ocupa 27 puntos porcentuales más "
+                                 "de sus acuerdos que en el resto del país.")
+                    comparacion_pais(P, resto)
+                with st.container(border=True):
+                    titulo_ayuda("Subtemas",
+                                 "Dentro de cada tema, en qué asuntos concretos decidió el concejo. La barra más larga es "
+                                 "el subtema con más acuerdos de ese tema.")
+                    tarjetas_subtemas(P, elegido)
+                with st.container(border=True):
+                    titulo_ayuda("Acuerdos por mes",
+                                 "Cuántos acuerdos tomó el concejo de este cantón cada mes. Con «Ver un tema» puede ver solo "
+                                 "los acuerdos de un tema.")
+                    linea_tiempo(P, "canton")
+                ultima_sesion(P, elegido)
         with t_asis:
-            seccion_asistencia(elegido, anio, P.acta_id.nunique())
+            if t_asis.open:
+                seccion_asistencia(elegido, anio, P.acta_id.nunique())
         with t_acu:
-            T = TRAMITES[TRAMITES.canton == elegido]
-            if anio != "Todos":
-                T = T[T.fecha.fillna("").str[:4] == anio]
-            buscador_acuerdos(pd.concat([P, T]), elegido)
+            if t_acu.open:
+                T = TRAMITES[TRAMITES.canton == elegido]
+                if anio != "Todos":
+                    T = T[T.fecha.fillna("").str[:4] == anio]
+                buscador_acuerdos(pd.concat([P, T]), elegido)
         with t_res:  # Compartir y descargar, al final del Resumen
-            st.markdown("#### Compartir y descargar")
-            k1, k2 = st.columns([1.9, 1], gap="medium")
-            with k1, st.container(border=True, key="caja_compartir"):
-                bloque_compartir(elegido, P, "canton", anio)
-            with k2, st.container(border=True, key="caja_informe"):
-                st.markdown("#### Informe y datos")
-                st.caption("Un informe en PDF con el diseño de Cívica para imprimir o enviar.")
-                con_lista = st.checkbox("Incluir la lista completa de acuerdos", value=False,
-                                        key=f"lista_{elegido}_{anio}",
-                                        help="Agrega al final cada acuerdo con su texto. El informe queda más largo.")
-                clave_inf = f"pdf_{elegido}_{anio}_{con_lista}"
-                ci2 = st
-                if st.button("Preparar informe", key=f"btn_{clave_inf}", width="stretch",
-                             icon=":material/picture_as_pdf:"):
-                    evento("informe_pdf", elegido)
-                    with st.spinner("Armando el informe…"):
-                        st.session_state[clave_inf] = informe.generar(
-                            elegido, provincia_de(elegido), P, resto,
-                            f"Año {anio}" if anio != "Todos" else "Todos los años cargados",
-                            COLOR_TEMA, st.session_state.get(f"ia_perfil_{elegido}_{anio}"), incluir_acuerdos=con_lista,
-                            **asistencia_informe(elegido, anio))
-                if st.session_state.get(clave_inf):
-                    ci2.download_button("Descargar PDF", st.session_state[clave_inf], f"Informe acuerdos {elegido}.pdf",
-                                        "application/pdf", type="primary", width="stretch", icon=":material/download:",
-                                        key=f"dl_{clave_inf}")
-                st.divider()
-                st.markdown("**Paquete de datos del cantón**")
-                st.caption("Todo en un archivo comprimido (ZIP): acuerdos y asistencia en Excel, lista de actas e informe en PDF.")
-                clave_zip = f"zip_{elegido}_{anio}"
-                if st.button("Preparar paquete", key=f"btn_{clave_zip}", width="stretch", icon=":material/inventory_2:"):
-                    import zipfile
-                    with st.spinner("Armando el paquete…"):
-                        cols_a = [c for c in ["canton", "provincia", "fecha", "sesion", "numero", "titulo", "texto", "tema",
-                                              "subtema", "votacion", "firme"] if c in P]
-                        A_c = ASIS[ASIS.canton == elegido]
-                        if anio != "Todos":
-                            A_c = A_c[A_c.anio == anio]
-                        act_c = actas_todas[(actas_todas.canton == elegido) & (actas_todas.estado == "publicada")]
-                        if anio != "Todos":
-                            act_c = act_c[act_c.fecha.str[:4] == anio]
-                        pdf = informe.generar(elegido, provincia_de(elegido), P, resto,
-                                              f"Año {anio}" if anio != "Todos" else "Todos los años cargados", COLOR_TEMA,
-                                              st.session_state.get(f"ia_perfil_{elegido}_{anio}"), incluir_acuerdos=False,
-                                              **asistencia_informe(elegido, anio))
-                        b = io.BytesIO()
-                        with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
-                            z.writestr(f"Acuerdos {elegido}.xlsx", _excel({"Acuerdos": P[cols_a]}))
-                            if len(A_c):
-                                z.writestr(f"Asistencia {elegido}.xlsx", _excel({"Asistencia": A_c[[
-                                    "fecha", "sesion", "nombre", "cargo", "nota", "estado", "sustituye_a"]]}))
-                            z.writestr(f"Actas {elegido}.csv",
-                                       act_c[["archivo", "sesion", "fecha"]].to_csv(index=False).encode("utf-8-sig"))
-                            z.writestr(f"Informe {elegido}.pdf", pdf)
-                            z.writestr("LEAME.txt", (f"Datos del cantón de {elegido} - Acuerdos municipales de Cívica\n{APP_URL}\n"
-                                                     f"Licencia: {LICENCIA}\nLos acuerdos se extraen con IA: verifique con el acta "
-                                                     "original.\n").encode("utf-8"))
-                        st.session_state[clave_zip] = b.getvalue()
-                        evento("paquete_canton", elegido)
-                if st.session_state.get(clave_zip):
-                    st.download_button(f"Descargar paquete de {elegido}", st.session_state[clave_zip], f"Datos {elegido}.zip",
-                                       "application/zip", type="primary", width="stretch", icon=":material/download:",
-                                       key=f"dl_{clave_zip}")
+            if t_res.open:
+                st.markdown("#### Compartir y descargar")
+                k1, k2 = st.columns([1.9, 1], gap="medium")
+                with k1, st.container(border=True, key="caja_compartir"):
+                    bloque_compartir(elegido, P, "canton", anio)
+                with k2, st.container(border=True, key="caja_informe"):
+                    st.markdown("#### Informe y datos")
+                    st.caption("Un informe en PDF con el diseño de Cívica para imprimir o enviar.")
+                    con_lista = st.checkbox("Incluir la lista completa de acuerdos", value=False,
+                                            key=f"lista_{elegido}_{anio}",
+                                            help="Agrega al final cada acuerdo con su texto. El informe queda más largo.")
+                    clave_inf = f"pdf_{elegido}_{anio}_{con_lista}"
+                    ci2 = st
+                    if st.button("Preparar informe", key=f"btn_{clave_inf}", width="stretch",
+                                 icon=":material/picture_as_pdf:"):
+                        evento("informe_pdf", elegido)
+                        with st.spinner("Armando el informe…"):
+                            st.session_state[clave_inf] = informe.generar(
+                                elegido, provincia_de(elegido), P, resto,
+                                f"Año {anio}" if anio != "Todos" else "Todos los años cargados",
+                                COLOR_TEMA, st.session_state.get(f"ia_perfil_{elegido}_{anio}"), incluir_acuerdos=con_lista,
+                                **asistencia_informe(elegido, anio))
+                    if st.session_state.get(clave_inf):
+                        ci2.download_button("Descargar PDF", st.session_state[clave_inf], f"Informe acuerdos {elegido}.pdf",
+                                            "application/pdf", type="primary", width="stretch", icon=":material/download:",
+                                            key=f"dl_{clave_inf}")
+                    st.divider()
+                    st.markdown("**Paquete de datos del cantón**")
+                    st.caption("Todo en un archivo comprimido (ZIP): acuerdos y asistencia en Excel, lista de actas e informe en PDF.")
+                    clave_zip = f"zip_{elegido}_{anio}"
+                    if st.button("Preparar paquete", key=f"btn_{clave_zip}", width="stretch", icon=":material/inventory_2:"):
+                        import zipfile
+                        with st.spinner("Armando el paquete…"):
+                            cols_a = [c for c in ["canton", "provincia", "fecha", "sesion", "numero", "titulo", "texto", "tema",
+                                                  "subtema", "votacion", "firme"] if c in P]
+                            A_c = ASIS[ASIS.canton == elegido]
+                            if anio != "Todos":
+                                A_c = A_c[A_c.anio == anio]
+                            act_c = actas_todas[(actas_todas.canton == elegido) & (actas_todas.estado == "publicada")]
+                            if anio != "Todos":
+                                act_c = act_c[act_c.fecha.str[:4] == anio]
+                            pdf = informe.generar(elegido, provincia_de(elegido), P, resto,
+                                                  f"Año {anio}" if anio != "Todos" else "Todos los años cargados", COLOR_TEMA,
+                                                  st.session_state.get(f"ia_perfil_{elegido}_{anio}"), incluir_acuerdos=False,
+                                                  **asistencia_informe(elegido, anio))
+                            b = io.BytesIO()
+                            with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
+                                z.writestr(f"Acuerdos {elegido}.xlsx", _excel({"Acuerdos": P[cols_a]}))
+                                if len(A_c):
+                                    z.writestr(f"Asistencia {elegido}.xlsx", _excel({"Asistencia": A_c[[
+                                        "fecha", "sesion", "nombre", "cargo", "nota", "estado", "sustituye_a"]]}))
+                                z.writestr(f"Actas {elegido}.csv",
+                                           act_c[["archivo", "sesion", "fecha"]].to_csv(index=False).encode("utf-8-sig"))
+                                z.writestr(f"Informe {elegido}.pdf", pdf)
+                                z.writestr("LEAME.txt", (f"Datos del cantón de {elegido} - Acuerdos municipales de Cívica\n{APP_URL}\n"
+                                                         f"Licencia: {LICENCIA}\nLos acuerdos se extraen con IA: verifique con el acta "
+                                                         "original.\n").encode("utf-8"))
+                            st.session_state[clave_zip] = b.getvalue()
+                            evento("paquete_canton", elegido)
+                    if st.session_state.get(clave_zip):
+                        st.download_button(f"Descargar paquete de {elegido}", st.session_state[clave_zip], f"Datos {elegido}.zip",
+                                           "application/zip", type="primary", width="stretch", icon=":material/download:",
+                                           key=f"dl_{clave_zip}")
 
 
 LIMITE_PREGUNTAS = int(os.getenv("LIMITE_PREGUNTAS", "15"))  # por visita, para cuidar el plan gratuito de la IA
@@ -3708,7 +3723,7 @@ def revision_rapida(pend, sin_rev: list, nivel: dict):
     validas = [a.id for a in pend.itertuples() if nivel[a.id][0] in ("duda", "ok")]
     D = df_todos[df_todos.acta_id.isin(validas)]
     if len(D):
-        D = D[~D.apply(lambda r: tz.no_requiere_revision(r.tema, r.subtema, r.titulo, sin_rev), axis=1)]
+        D = D[~tz.no_requiere_serie(D, sin_rev)]
         D = D[~((D.confianza == "alta") & (D.tema != tz.SIN_CLASIFICAR))]
     saltados = st.session_state.setdefault("rr_saltados", [])
     info_acta = pend.set_index("id")
@@ -3808,7 +3823,7 @@ def publicar_pendientes_sin_acuerdos() -> int:
         return 0
     sin_rev = cola.temas_sin_revision(terminos)
     D = df_todos[df_todos.acta_id.isin(PENDIENTES.id)]
-    de_fondo = D[~D.apply(lambda r: tz.no_requiere_revision(r.tema, r.subtema, r.titulo, sin_rev), axis=1)] \
+    de_fondo = D[~tz.no_requiere_serie(D, sin_rev)] \
         .groupby("acta_id").size() if len(D) else pd.Series(dtype=int)
     vacias = PENDIENTES[PENDIENTES.id.map(lambda i: int(de_fondo.get(i, 0)) == 0)]
     for a in vacias.itertuples():
@@ -3855,7 +3870,7 @@ def seccion_revision():
     _D = df_todos[df_todos.acta_id.isin(pend.id)]
     estado_confianza()
     if len(_D):  # solo los que hay que revisar: ni de rutina, ni configurados, ni clasificados con seguridad
-        _rev = _D[~_D.apply(lambda r: tz.no_requiere_revision(r.tema, r.subtema, r.titulo, sin_rev), axis=1)]
+        _rev = _D[~tz.no_requiere_serie(_D, sin_rev)]
         _rev = _rev[~((_rev.get("confianza", "") == "alta") & (_rev.tema != tz.SIN_CLASIFICAR))]
         n_acu = _rev.groupby("acta_id").size()
     else:
@@ -3976,7 +3991,7 @@ def seccion_revision():
 
         opciones_t = [tz.SIN_CLASIFICAR] + [t.etiqueta for t in terminos]
         clasif = {}
-        mask_sr = ac.apply(lambda r: tz.no_requiere_revision(r.tema, r.subtema, r.titulo, sin_rev), axis=1) \
+        mask_sr = tz.no_requiere_serie(ac, sin_rev) \
             if len(ac) else pd.Series(dtype=bool)
         rutina = ac[mask_sr] if len(ac) else ac
         ac = ac[~mask_sr] if len(ac) else ac
@@ -5214,13 +5229,11 @@ def _calendario_completo():
 
 def _calidad_y_visitas():
     t1, t2, t3 = st.tabs([":material/fact_check: Calidad de los datos", ":material/bar_chart: Visitas del público",
-                          ":material/storage: Espacio"])
-    with t1:
-        seccion_calidad()
-    with t2:
-        seccion_visitas()
-    with t3:
-        seccion_espacio()
+                          ":material/storage: Espacio"], key="tab_calidad", on_change="rerun")
+    for pestana, funcion in ((t1, seccion_calidad), (t2, seccion_visitas), (t3, seccion_espacio)):
+        if pestana.open:  # solo se calcula la pestaña abierta
+            with pestana:
+                funcion()
 
 
 def _tesauro_y_reclasificar():
@@ -5264,8 +5277,9 @@ def pagina_admin():
                                              nombres[0])
     sub = st.tabs(nombres, key="tab_admin", on_change="rerun")
     for pestana, (_, funcion) in zip(sub, secciones):
-        with pestana:
-            funcion()
+        if pestana.open:  # solo se calcula la pestaña abierta (antes se calculaban todas en cada clic)
+            with pestana:
+                funcion()
 
 
 # ------------------------------------------------------------------ Menú de secciones
