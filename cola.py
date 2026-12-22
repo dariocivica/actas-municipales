@@ -481,18 +481,22 @@ def _leer_uno(item: dict, terminos: list, alto: threading.Event) -> bool:
         _resultado(mostrar, quien, "aviso", f"La IA encontró que es un acta de {anio_res}: solo se cargan actas de "
                                             f"{', '.join(map(str, _PERMITIDOS['lista']))}. No se guardó.")
         return True
-    sin_acuerdos = len(res["acuerdos"]) == 0  # un acta sin acuerdos no necesita revisión: se publica directo
+    # Un acta sin acuerdos, o solo con acuerdos de rutina (aprobar actas, orden del día), no necesita revisión
+    import tesauro as tz
+    de_fondo = [x for x in res["acuerdos"] if x.get("tema") != tz.TRAMITE and not tz.tramite_de(x.get("titulo", ""))]
+    sin_acuerdos = len(de_fondo) == 0
     publicar = bool(item["publicar"]) or sin_acuerdos
     estado = "publicada" if publicar else "borrador"
     almacen.guardar_acta(nombre, res, quien, item["huella"], estado, url=item.get("url") or "")
     almacen.quitar_de_cola(item["id"])
     almacen.registrar(quien or "cola", "Cargó acta",
                       f"{nombre} · {res['canton']} · {len(res['acuerdos'])} acuerdos · "
-                      f"{'publicada sin acuerdos' if sin_acuerdos else 'publicada' if publicar else 'pendiente de revisión'}")
+                      f"{('publicada (solo acuerdos de rutina)' if res['acuerdos'] else 'publicada sin acuerdos') if sin_acuerdos else 'publicada' if publicar else 'pendiente de revisión'}")
     _resultado(mostrar, quien, "ok",
                f"{len(res['acuerdos'])} acuerdos · {len(res.get('asistencia', []))} en la asistencia · "
                f"{res['canton']}{(' · ' + res['fecha']) if res.get('fecha') else ''}"
-               + (" · no tiene acuerdos: se publicó directo" if sin_acuerdos else
+               + ((" · solo tiene acuerdos de rutina: se publicó directo" if res["acuerdos"] else
+                   " · no tiene acuerdos: se publicó directo") if sin_acuerdos else
                   "" if publicar else " · quedó en Revisión"))
     with _mutex:
         ESTADO["procesadas"] += 1

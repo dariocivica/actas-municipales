@@ -3525,11 +3525,16 @@ def _rev_elegir(acta_id: str):
 
 
 def publicar_pendientes_sin_acuerdos() -> int:
-    """Las actas pendientes que no tienen acuerdos se publican solas (no hay nada que revisar)."""
-    vacias = PENDIENTES[PENDIENTES.n_acuerdos.fillna(0).astype(int) == 0] if len(PENDIENTES) else PENDIENTES
+    """Las actas pendientes sin acuerdos, o solo con acuerdos de rutina (aprobar actas, orden del día), se publican
+    solas: no hay nada que revisar."""
+    if PENDIENTES.empty:
+        return 0
+    de_fondo = df_todos[df_todos.tema != tz.TRAMITE].groupby("acta_id").size()
+    vacias = PENDIENTES[PENDIENTES.id.map(lambda i: int(de_fondo.get(i, 0)) == 0)]
     for a in vacias.itertuples():
         almacen.aprobar_acta(a.id, "automático")
-        almacen.registrar("automático", "Publicó acta sin acuerdos", f"{a.archivo} · {a.canton}")
+        almacen.registrar("automático", "Publicó acta sin acuerdos de fondo",
+                          f"{a.archivo} · {a.canton} · {int(a.n_acuerdos or 0)} acuerdos de rutina")
     return len(vacias)
 
 
@@ -3537,7 +3542,8 @@ def seccion_revision():
     """Bandeja de revisión: actas pendientes a la izquierda y el acta abierta a la derecha."""
     n_vacias = publicar_pendientes_sin_acuerdos()
     if n_vacias:
-        st.toast(f"Se publicaron {n_vacias} acta(s) sin acuerdos, que no necesitaban revisión.",
+        st.toast(f"Se publicaron {n_vacias} acta(s) sin acuerdos o solo con acuerdos de rutina, que no necesitaban "
+                 "revisión.",
                  icon=":material/task_alt:")
         st.rerun()
     if PENDIENTES.empty:
@@ -3559,14 +3565,14 @@ def seccion_revision():
     if st.session_state.get("rev_sel") not in ids:
         st.session_state["rev_sel"] = ids[0]
     sel = st.session_state["rev_sel"]
-    n_acu = df_todos.groupby("acta_id").size()
+    n_acu = df_todos[df_todos.tema != tz.TRAMITE].groupby("acta_id").size()  # solo los que hay que revisar
 
     col_q, col_a = st.columns([1, 3], gap="medium")
     with col_q, st.container(key="rev_cola", gap="small"):
         for a in pend.itertuples():
             alerta = " ⚠" if (n_acu.get(a.id, 0) == 0 or not a.fecha or not a.canton) else ""
             etq = (f"**{a.canton or 'Sin cantón'}** · {a.sesion or 's. n.'}  \n"
-                   f"{fecha_palabras(a.fecha) if a.fecha else 'sin fecha'} · {n_acu.get(a.id, 0)} acuerdos{alerta}")
+                   f"{fecha_palabras(a.fecha) if a.fecha else 'sin fecha'} · {n_acu.get(a.id, 0)} por revisar{alerta}")
             st.button(etq, key=f"revq_{a.id}" + ("_on" if a.id == sel else ""), on_click=_rev_elegir,
                       args=(a.id,), width="stretch", type="tertiary")
     a = pend[pend.id == sel].iloc[0]
@@ -3593,7 +3599,10 @@ def seccion_revision():
             f'<span class="{"ok" if ok else "wa"}">{"✓" if ok else "!"} {esc(t_ok if ok else t_mal)}</span>'
             for ok, t_ok, t_mal in chequeos) + "</div>", unsafe_allow_html=True)
         if len(mismas):
-            st.warning(f"Ya existe otra acta de {a.canton} con la misma fecha: {', '.join(mismas.archivo)}.",
+            nombres_m = list(dict.fromkeys(mismas.archivo))
+            st.warning(f"Ya {'existe otra acta' if len(mismas) == 1 else f'existen {len(mismas)} actas'} de "
+                       f"{a.canton} con la misma fecha: {', '.join(nombres_m[:3])}"
+                       f"{f' y {len(nombres_m) - 3} más' if len(nombres_m) > 3 else ''}.",
                        icon=":material/content_copy:")
         if not a.fecha or not re.search(r"\d", a.sesion or ""):
             with st.expander("Corregir número o fecha de la sesión", icon=":material/edit_calendar:", expanded=True):
@@ -3610,6 +3619,12 @@ def seccion_revision():
 
         opciones_t = [tz.SIN_CLASIFICAR] + [t.etiqueta for t in terminos]
         clasif = {}
+        rutina = ac[ac.tema == tz.TRAMITE]
+        ac = ac[ac.tema != tz.TRAMITE]
+        if len(rutina):
+            with st.expander(f"{plural(len(rutina), 'acuerdo de rutina', 'acuerdos de rutina')} (aprobación de actas "
+                             "y orden del día) · no necesitan revisión", icon=":material/done_all:"):
+                st.markdown("\n".join(f"- {esc(r.titulo)}" for r in rutina.itertuples()))
         for r in ac.itertuples():
             actual = tz.SIN_CLASIFICAR if r.tema == tz.SIN_CLASIFICAR else (
                 f"{r.tema} > {r.subtema}" if r.subtema else r.tema)
